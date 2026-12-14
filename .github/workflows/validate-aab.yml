@@ -6,6 +6,34 @@ on:
   workflow_dispatch:    # Memungkinkan Anda menjalankannya secara manual dari tab Actions
 
 jobs:
+      - name: Siapkan Release Upload Keystore (Signing)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=PRODUCTION_SECRET" >> "$GITHUB_ENV"
+            echo "Menggunakan Upload Keystore resmi dari GitHub Secrets (alias: upload)."
+          else
+            TEMP_PASS="kasirku-ci-temp-2026"
+            rm -f "$KEYSTORE_FILE"
+            keytool -genkeypair -v -keystore "$KEYSTORE_FILE" \
+              -storepass "$TEMP_PASS" -alias upload -keypass "$TEMP_PASS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Kasir KU CI,OU=Mobile,O=Mahika Tech,C=ID"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=TEMPORARY_CI" >> "$GITHUB_ENV"
+            echo "PERINGATAN: GitHub Secrets (ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) belum diisi. Menggunakan keystore sementara untuk verifikasi build."
+          fi
+
   build-and-validate:
     runs-on: ubuntu-latest
 
