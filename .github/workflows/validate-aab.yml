@@ -6,9 +6,25 @@ on:
   workflow_dispatch:    # Memungkinkan Anda menjalankannya secara manual dari tab Actions
 
 jobs:
+  build-and-validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Kode
+        uses: actions/checkout@v4
+
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Bundletool
+        uses: amyu/setup-bundletool@v1.1 # Otomatis mengunduh bundletool versi terbaru
+
       - name: Siapkan Release Upload Keystore (Signing)
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
@@ -31,24 +47,8 @@ jobs:
             echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
             echo "SIGNING_MODE=TEMPORARY_CI" >> "$GITHUB_ENV"
-            echo "PERINGATAN: GitHub Secrets (ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) belum diisi. Menggunakan keystore sementara untuk verifikasi build."
+            echo "PERINGATAN: GitHub Secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) belum diisi. Menggunakan keystore sementara untuk verifikasi build."
           fi
-
-  build-and-validate:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Kode
-        uses: actions/checkout@v4
-
-      - name: Setup Java JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Bundletool
-        uses: amyu/setup-bundletool@v1.1 # Otomatis mengunduh bundletool versi terbaru
 
       - name: Beri Izin Eksekusi Gradle
         run: chmod +x gradlew
@@ -58,3 +58,10 @@ jobs:
 
       - name: Validasi AAB dengan Bundletool
         run: bundletool validate --bundle=app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload Artifact AAB
+        if: env.SIGNING_MODE == 'PRODUCTION_SECRET'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
