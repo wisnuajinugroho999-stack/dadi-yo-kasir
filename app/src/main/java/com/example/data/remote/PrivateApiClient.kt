@@ -515,8 +515,9 @@ object PrivateApiClient {
         val raw = execute(req)
         return parseAuthApiResult(
             raw = raw,
-            fallbackEmail = normEmail.ifBlank { username.trim() },
-            fallbackPhone = normPhone
+            fallbackEmail = normEmail,
+            fallbackPhone = normPhone,
+            fallbackUsername = username.trim()
         )
     }
 
@@ -799,10 +800,12 @@ object PrivateApiClient {
         cashierEmail: String,
         devicePhone: String,
         blocked: Boolean,
-        clientKey: String = ""
+        clientKey: String = "",
+        userId: String = ""
     ): String {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val payload = JSONObject().apply {
+            if (userId.isNotBlank()) put("user_id", userId.trim())
             if (cashierEmail.isNotBlank()) put("cashier_email", EmailNormalizer.normalizeStrict(cashierEmail))
             if (devicePhone.isNotBlank()) put("device_phone", PhoneNormalizer.normalize628(devicePhone))
             put("blocked", blocked)
@@ -817,7 +820,8 @@ object PrivateApiClient {
     private fun parseAuthApiResult(
         raw: String,
         fallbackEmail: String,
-        fallbackPhone: String
+        fallbackPhone: String,
+        fallbackUsername: String = fallbackEmail
     ): AuthApiResult {
         val root = JSONObject(raw)
         val dataObj = root.optJSONObject("data") ?: root
@@ -833,7 +837,7 @@ object PrivateApiClient {
             nama = com.example.domain.model.sanitizeDefaultOwnerName(
                 userObj.optString("nama").ifBlank { userObj.optString("name", "") }
             ),
-            username = userObj.optString("username").ifBlank { fallbackEmail },
+            username = userObj.optString("username").ifBlank { fallbackUsername.ifBlank { fallbackEmail } },
             password = userObj.optString("password", ""),
             role = userObj.optString("role", "Admin"),
             email = userObj.optString("email").ifBlank { fallbackEmail },

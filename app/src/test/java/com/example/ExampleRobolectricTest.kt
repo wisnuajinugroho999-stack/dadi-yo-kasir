@@ -3285,4 +3285,67 @@ class ExampleRobolectricTest {
             prefs.setDarkTheme(false)
         }
     }
+
+    @Test
+    fun `parseConsumeResult handles PostgREST arrays, flat aliases, minimal ack, and offline queue tracks immediate deduction`() = kotlinx.coroutines.runBlocking {
+        val arrayFlat = com.example.data.remote.CoinServerClient.parseConsumeResult(
+            raw = """[{"success":true,"charged_coins":1,"coin_free":299,"coin_reguler":0,"coin_cadangan":100,"total_coins":400}]""",
+            actionType = "TRANSAKSI"
+        )
+        assertTrue(arrayFlat.success)
+        assertEquals(1, arrayFlat.coinsCharged)
+        assertEquals(299, arrayFlat.client?.coinFree)
+        assertEquals(399, arrayFlat.client?.usableCoins)
+
+        val nestedAlias = com.example.data.remote.CoinServerClient.parseConsumeResult(
+            raw = """{"ok":true,"data":{"charged":1,"new_coin_free":0,"new_coin_reguler":49,"new_coin_cadangan":100}}""",
+            actionType = "TRANSAKSI"
+        )
+        assertNotNull(nestedAlias.client)
+        assertEquals(0, nestedAlias.client?.coinFree)
+        assertEquals(49, nestedAlias.client?.coinReguler)
+        assertEquals(149, nestedAlias.client?.usableCoins)
+
+        val minimalAck = com.example.data.remote.CoinServerClient.parseConsumeResult(
+            raw = """{"success":true,"charged_coins":1}""",
+            actionType = "TRANSAKSI"
+        )
+        assertTrue(minimalAck.success)
+        assertEquals(1, minimalAck.coinsCharged)
+        assertNull(minimalAck.client)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.local.SessionPreferences(context)
+        try {
+            prefs.savePendingCoinEventsJson("")
+            val (count1, added1) = com.example.sync.ResilientCloudSyncLayer.enqueueOfflineCoinEventWithStatus(
+                sessionPrefs = prefs,
+                phone08 = "081234567890",
+                refCode = "TRX-IMM-1"
+            )
+            assertEquals(1, count1)
+            assertTrue(added1)
+            val (countDup, addedDup) = com.example.sync.ResilientCloudSyncLayer.enqueueOfflineCoinEventWithStatus(
+                sessionPrefs = prefs,
+                phone08 = "081234567890",
+                refCode = "TRX-IMM-1"
+            )
+            assertEquals(1, countDup)
+            assertFalse(addedDup)
+
+            val pending = com.example.sync.ResilientCloudSyncLayer.getPendingCoinEvents(prefs)
+            val serverClient = com.example.domain.model.CoinClientStatus(
+                noWa = "081234567890",
+                coinFree = 300,
+                coinReguler = 0,
+                coinCadangan = 100
+            )
+            val effective = com.example.domain.model.CoinRuleHelper.applyPendingOfflineDeductions(serverClient, pending)
+            assertEquals(299, effective.coinFree)
+            assertEquals(399, effective.usableCoins)
+        } finally {
+            prefs.savePendingCoinEventsJson("")
+        }
+    }
 }
+

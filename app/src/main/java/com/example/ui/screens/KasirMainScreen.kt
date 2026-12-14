@@ -71,7 +71,6 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -106,6 +105,7 @@ import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.ThemeSelectorDialog
+import com.example.ui.components.TopNotificationSnackbarHost
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.WelcomeTopPopupBanner
 import com.example.ui.theme.DangerRed
@@ -120,6 +120,7 @@ import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.Formatters
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private enum class KasirPage(val label: String, val shortLabel: String = label) {
@@ -174,8 +175,9 @@ fun KasirMainScreen(
     var sessionShownPromoIds by remember { mutableStateOf(emptySet<String>()) }
 
     LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
+        viewModel.events.collectLatest { message ->
             if (message.isNotBlank()) {
+                snackbarHostState.currentSnackbarData?.dismiss()
                 snackbarHostState.showSnackbar(
                     message = message,
                     duration = SnackbarDuration.Long
@@ -380,7 +382,6 @@ fun KasirMainScreen(
     ) {
         Scaffold(
             containerColor = SlateBackground,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 Surface(
                     color = PureWhite,
@@ -603,11 +604,23 @@ fun KasirMainScreen(
         }
     }
 
-        WelcomeTopPopupBanner(
-            message = welcomeTopPopup,
-            onDismiss = { viewModel.dismissWelcomeTopPopup() },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            TopNotificationSnackbarHost(
+                hostState = snackbarHostState,
+                applyStatusBarsPadding = false
+            )
+            WelcomeTopPopupBanner(
+                message = welcomeTopPopup,
+                onDismiss = { viewModel.dismissWelcomeTopPopup() },
+                applyStatusBarsPadding = false
+            )
+        }
     } // end root Box
 
     if (!showTutupKasirDialog) {

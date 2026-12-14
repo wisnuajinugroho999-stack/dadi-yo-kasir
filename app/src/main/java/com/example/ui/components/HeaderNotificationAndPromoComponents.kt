@@ -58,6 +58,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,6 +95,9 @@ import com.example.domain.model.isPromoBannerEligible
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.OnBrandWhite
+import com.example.ui.theme.OnDangerRedContainer
+import com.example.ui.theme.OnSuccessGreenContainer
+import com.example.ui.theme.OnWarningAmberContainer
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
 import com.example.ui.theme.PrimaryBlueDark
@@ -130,7 +135,8 @@ fun decodeImageDataUriBitmap(raw: String): ImageBitmap? =
 fun WelcomeTopPopupBanner(
     message: String?,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    applyStatusBarsPadding: Boolean = true
 ) {
     AnimatedVisibility(
         visible = !message.isNullOrBlank(),
@@ -142,7 +148,7 @@ fun WelcomeTopPopupBanner(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .then(if (applyStatusBarsPadding) Modifier.statusBarsPadding() else Modifier)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -206,6 +212,175 @@ fun WelcomeTopPopupBanner(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun classifySnackbarNotificationSeverity(message: String): NotificationSeverity {
+    val lower = message.lowercase()
+    return when {
+        "kurang" in lower ||
+            "gagal" in lower ||
+            "salah" in lower ||
+            "tidak valid" in lower ||
+            "tidak sesuai" in lower ||
+            "tidak mencukupi" in lower ||
+            "tidak ditemukan" in lower ||
+            "tidak dapat" in lower ||
+            "tidak bisa" in lower ||
+            "wajib" in lower ||
+            "error" in lower ||
+            "ditolak" in lower ||
+            "habis" in lower ||
+            "diblokir" in lower ||
+            "blokir" in lower ||
+            "sudah dipakai" in lower ||
+            "sudah terdaftar" in lower ||
+            "404" in lower ||
+            "html" in lower -> NotificationSeverity.ERROR
+        "peringatan" in lower ||
+            "antrean" in lower ||
+            "offline" in lower ||
+            "belum" in lower ||
+            "menipis" in lower -> NotificationSeverity.WARNING
+        "berhasil" in lower ||
+            "tersimpan" in lower ||
+            "disalin" in lower ||
+            "selesai" in lower ||
+            "lunas" in lower ||
+            "diaktifkan" in lower ||
+            "sukses" in lower ||
+            "server hosting ok" in lower -> NotificationSeverity.SUCCESS
+        else -> NotificationSeverity.INFO
+    }
+}
+
+private data class SnackbarVisualStyle(
+    val containerColor: Color,
+    val accentColor: Color,
+    val textColor: Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val title: String
+)
+
+@Composable
+fun TopNotificationSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier,
+    applyStatusBarsPadding: Boolean = false
+) {
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (applyStatusBarsPadding) Modifier.statusBarsPadding() else Modifier)
+    ) { data ->
+        val severity = classifySnackbarNotificationSeverity(data.visuals.message)
+        val style = when (severity) {
+            NotificationSeverity.ERROR -> SnackbarVisualStyle(
+                containerColor = DangerRedContainer,
+                accentColor = DangerRed,
+                textColor = OnDangerRedContainer,
+                icon = Icons.Default.ErrorOutline,
+                title = "Perhatian"
+            )
+            NotificationSeverity.WARNING -> SnackbarVisualStyle(
+                containerColor = WarningAmberContainer,
+                accentColor = WarningAmber,
+                textColor = OnWarningAmberContainer,
+                icon = Icons.Default.WarningAmber,
+                title = "Peringatan"
+            )
+            NotificationSeverity.SUCCESS -> SnackbarVisualStyle(
+                containerColor = SuccessGreenContainer,
+                accentColor = SuccessGreen,
+                textColor = OnSuccessGreenContainer,
+                icon = Icons.Default.CheckCircle,
+                title = "Berhasil"
+            )
+            NotificationSeverity.INFO -> SnackbarVisualStyle(
+                containerColor = PureWhite,
+                accentColor = PrimaryBlue,
+                textColor = SlateTextPrimary,
+                icon = Icons.Default.Info,
+                title = "Informasi"
+            )
+        }
+        val bg = style.containerColor
+        val accent = style.accentColor
+        val msgColor = style.textColor
+        val vec = style.icon
+        val label = style.title
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Surface(
+                color = bg,
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.2.dp, accent.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .testTag("top_snackbar_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        color = accent.copy(alpha = 0.14f),
+                        shape = CircleShape,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = vec,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                        Text(
+                            text = data.visuals.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = msgColor,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("top_snackbar_message_text")
+                        )
+                    }
+                    IconButton(
+                        onClick = { data.dismiss() },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("top_snackbar_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Tutup Notifikasi",
+                            tint = msgColor.copy(alpha = 0.78f),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

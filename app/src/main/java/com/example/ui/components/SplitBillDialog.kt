@@ -449,6 +449,32 @@ fun SplitBillOrderDialog(
                                     }
                                 }
 
+                                // Validation Status Banner
+                                Surface(
+                                    color = if (orderValidationError == null) SuccessGreenContainer else WarningAmberContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (orderValidationError == null) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = if (orderValidationError == null) SuccessGreen else WarningAmber,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = orderValidationError ?: "Semua item & porsi valid. Lanjut ke Ringkasan / Bayar.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (orderValidationError == null) SuccessGreen else SlateTextPrimary
+                                        )
+                                    }
+                                }
+
                                 // Orderer Names Card
                                 Card(
                                     shape = RoundedCornerShape(14.dp),
@@ -631,32 +657,6 @@ fun SplitBillOrderDialog(
                                             Spacer(Modifier.width(4.dp))
                                             Text("Bagi Rata", color = PrimaryBlue, maxLines = 1)
                                         }
-                                    }
-                                }
-
-                                // Validation Status Banner
-                                Surface(
-                                    color = if (orderValidationError == null) SuccessGreenContainer else WarningAmberContainer,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (orderValidationError == null) Icons.Default.CheckCircle else Icons.Default.Warning,
-                                            contentDescription = null,
-                                            tint = if (orderValidationError == null) SuccessGreen else WarningAmber,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = orderValidationError ?: "Semua item & porsi valid. Lanjut ke Ringkasan / Bayar.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (orderValidationError == null) SuccessGreen else SlateTextPrimary
-                                        )
                                     }
                                 }
 
@@ -969,6 +969,22 @@ fun SplitBillOrderDialog(
                                     shape = RoundedCornerShape(10.dp)
                                 )
 
+                                if (fullValidationError != null) {
+                                    Surface(
+                                        color = DangerRedContainer,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = fullValidationError,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DangerRed,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+
                                 // Payment Mode Selector
                                 Card(
                                     shape = RoundedCornerShape(14.dp),
@@ -1232,21 +1248,6 @@ fun SplitBillOrderDialog(
                                     }
                                 }
 
-                                if (fullValidationError != null) {
-                                    Surface(
-                                        color = DangerRedContainer,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = fullValidationError,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = DangerRed,
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
-                                }
                             }
                         }
                     }

@@ -84,7 +84,7 @@ class CoinServerClient(
                 put("p_app_signature", activeConfig.clientAccessKey)
             }
             val raw = executeRpc("rpc_client_get_status", payload, activeConfig)
-            val json = JSONObject(raw)
+            val json = unwrapRpcJsonObject(raw)
             checkBusinessErrorJson(json)
             if (json.optBoolean("is_blocked", false)) {
                 val reason = json.optString("block_reason", "")
@@ -379,23 +379,76 @@ class CoinServerClient(
             return JSONArray()
         }
 
-        internal fun parseStatusSnapshot(root: JSONObject): CoinStatusSnapshot {
-            val clientObj = root.optJSONObject("client") ?: root
-            val paymentObj = root.optJSONObject("payment_info") ?: JSONObject()
-            val ordersArr = root.optJSONArray("recent_orders") ?: JSONArray()
+        internal fun unwrapRpcJsonObject(raw: String): JSONObject {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                if (arr.length() == 0) {
+                    throw CoinServerException(
+                        CoinErrorType.SERVER_ERROR,
+                        "Coin Server mengembalikan respons kosong."
+                    )
+                }
+                return arr.optJSONObject(0)
+                    ?: throw CoinServerException(
+                        CoinErrorType.SERVER_ERROR,
+                        "Format respons Coin Server tidak sesuai."
+                    )
+            }
+            if (trimmed.startsWith("{")) {
+                return JSONObject(trimmed)
+            }
+            throw CoinServerException(
+                CoinErrorType.SERVER_ERROR,
+                "Format respons Coin Server tidak valid."
+            )
+        }
 
-            val client = CoinClientStatus(
-                noWa = clientObj.optString("no_wa", ""),
+        private fun hasAnyCoinBucketField(obj: JSONObject): Boolean {
+            return obj.has("coin_free") ||
+                obj.has("new_coin_free") ||
+                obj.has("coin_reguler") ||
+                obj.has("new_coin_reguler") ||
+                obj.has("coin_cadangan") ||
+                obj.has("new_coin_cadangan")
+        }
+
+        private fun parseClientStatusFromObject(clientObj: JSONObject): CoinClientStatus {
+            val coinFree = when {
+                clientObj.has("coin_free") -> clientObj.optInt("coin_free", 0)
+                clientObj.has("new_coin_free") -> clientObj.optInt("new_coin_free", 0)
+                else -> 0
+            }
+            val coinReguler = when {
+                clientObj.has("coin_reguler") -> clientObj.optInt("coin_reguler", 0)
+                clientObj.has("new_coin_reguler") -> clientObj.optInt("new_coin_reguler", 0)
+                else -> 0
+            }
+            val coinCadangan = when {
+                clientObj.has("coin_cadangan") -> clientObj.optInt("coin_cadangan", 0)
+                clientObj.has("new_coin_cadangan") -> clientObj.optInt("new_coin_cadangan", 0)
+                else -> 0
+            }
+            val bucketSum = (coinFree + coinReguler + coinCadangan).coerceAtLeast(0)
+            val rawTotal = when {
+                clientObj.has("total_coins") -> clientObj.optInt("total_coins", bucketSum)
+                clientObj.has("remaining_coins") -> clientObj.optInt("remaining_coins", bucketSum)
+                clientObj.has("balance_after") -> clientObj.optInt("balance_after", bucketSum)
+                clientObj.has("sisa_coin") -> clientObj.optInt("sisa_coin", bucketSum)
+                else -> bucketSum
+            }
+            val resolvedTotal = if (hasAnyCoinBucketField(clientObj) && bucketSum >= 0) {
+                bucketSum
+            } else {
+                rawTotal.coerceAtLeast(0)
+            }
+            return CoinClientStatus(
+                noWa = clientObj.optString("no_wa", "").takeIf { it != "null" } ?: "",
                 customerName = clientObj.optString("customer_name", "").takeIf { it != "null" } ?: "",
-                coinFree = clientObj.optInt("coin_free", 0),
-                coinReguler = clientObj.optInt("coin_reguler", 0),
-                coinCadangan = clientObj.optInt("coin_cadangan", 0),
-                totalCoins = clientObj.optInt(
-                    "total_coins",
-                    clientObj.optInt("coin_free", 0) +
-                        clientObj.optInt("coin_reguler", 0) +
-                        clientObj.optInt("coin_cadangan", 0)
-                ),
+                coinFree = coinFree,
+                coinReguler = coinReguler,
+                coinCadangan = coinCadangan,
+                totalCoins = resolvedTotal,
                 isUnlimited = clientObj.optBoolean("is_unlimited", false),
                 unlimitedUntil = clientObj.optString("unlimited_until", "").takeIf { it.isNotBlank() && it != "null" },
                 freeResetMonth = clientObj.optString("free_reset_month", "").takeIf { it != "null" } ?: "",
@@ -408,6 +461,22 @@ class CoinServerClient(
                 usedCoinAccumulator = clientObj.optInt("used_coin_accumulator", 0),
                 serverPurchaseUnits = clientObj.optInt("server_purchase_units", 0)
             )
+        }
+
+        internal fun parseStatusSnapshot(root: JSONObject): CoinStatusSnapshot {
+            val dataObj = root.optJSONObject("data")
+            val clientObj = root.optJSONObject("client")
+                ?: dataObj?.optJSONObject("client")
+                ?: dataObj
+                ?: root
+            val paymentObj = root.optJSONObject("payment_info")
+                ?: dataObj?.optJSONObject("payment_info")
+                ?: JSONObject()
+            val ordersArr = root.optJSONArray("recent_orders")
+                ?: dataObj?.optJSONArray("recent_orders")
+                ?: JSONArray()
+
+            val client = parseClientStatusFromObject(clientObj)
 
             val paymentInfo = CoinPaymentInfo(
                 adminWa = paymentObj.optString("admin_wa", "081234567890").takeIf { it.isNotBlank() && it != "null" } ?: "081234567890",
@@ -482,31 +551,41 @@ class CoinServerClient(
             actionType: String,
             defaultCharged: Int? = null
         ): CoinConsumeResult {
-            val json = JSONObject(raw)
+            val json = unwrapRpcJsonObject(raw)
             checkBusinessErrorJson(json)
-            val clientObj = json.optJSONObject("client")
-            val parsedClient = if (clientObj != null) {
-                parseStatusSnapshot(JSONObject().put("client", clientObj)).client
-            } else null
+            val dataObj = json.optJSONObject("data")
+            if (dataObj != null) {
+                checkBusinessErrorJson(dataObj)
+            }
+            val candidateClientObj = json.optJSONObject("client")
+                ?: dataObj?.optJSONObject("client")
+                ?: json.optJSONObject("status")
+                ?: dataObj?.takeIf { hasAnyCoinBucketField(it) || it.optBoolean("is_unlimited", false) }
+                ?: json.takeIf { hasAnyCoinBucketField(it) || it.optBoolean("is_unlimited", false) }
+            val parsedClient = candidateClientObj?.let { parseClientStatusFromObject(it) }
             val fallbackCharge = defaultCharged ?: if (actionType == "EKSPOR") 50 else 1
-            val charged = json.optInt(
-                "charged_coins",
-                json.optInt(
-                    "coins_charged",
-                    json.optInt("charged", if (parsedClient?.isUnlimited == true) 0 else fallbackCharge)
-                )
-            )
+            val charged = when {
+                json.has("charged_coins") -> json.optInt("charged_coins", fallbackCharge)
+                json.has("coins_charged") -> json.optInt("coins_charged", fallbackCharge)
+                json.has("charged") -> json.optInt("charged", fallbackCharge)
+                json.has("coin_used") -> json.optInt("coin_used", fallbackCharge)
+                dataObj?.has("charged_coins") == true -> dataObj.optInt("charged_coins", fallbackCharge)
+                dataObj?.has("coins_charged") == true -> dataObj.optInt("coins_charged", fallbackCharge)
+                parsedClient?.isUnlimited == true -> 0
+                else -> fallbackCharge
+            }
             return CoinConsumeResult(
                 success = json.optBoolean("success", true),
                 actionType = actionType,
                 coinsCharged = charged,
                 client = parsedClient,
-                message = json.optString("message", "").takeIf { it != "null" } ?: ""
+                message = json.optString("message", dataObj?.optString("message", "") ?: "")
+                    .takeIf { it != "null" } ?: ""
             )
         }
 
         internal fun parseCreateOrderResult(raw: String, fallbackPackageId: String): CoinCreateOrderResult {
-            val json = JSONObject(raw)
+            val json = unwrapRpcJsonObject(raw)
             checkBusinessErrorJson(json)
             val paymentObj = json.optJSONObject("payment_info") ?: JSONObject()
             val fallbackPayment = CoinPaymentInfo(

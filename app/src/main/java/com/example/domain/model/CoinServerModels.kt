@@ -76,7 +76,10 @@ data class CoinClientStatus(
     val serverPurchaseUnits: Int = 0
 ) {
     val usableCoins: Int
-        get() = maxOf(totalCoins, (coinFree + coinReguler + coinCadangan).coerceAtLeast(0))
+        get() {
+            val bucketSum = (coinFree + coinReguler + coinCadangan).coerceAtLeast(0)
+            return if (bucketSum > 0) bucketSum else totalCoins.coerceAtLeast(0)
+        }
 
     val isLowWarning: Boolean
         get() = !isUnlimited &&
@@ -313,6 +316,76 @@ object CoinRuleHelper {
     fun isCadanganDepleted(client: CoinClientStatus?): Boolean {
         if (client == null || client.isUnlimited) return false
         return client.coinCadangan <= 0
+    }
+
+    fun actionCoinCost(actionType: String): Int {
+        return when (actionType.trim().uppercase()) {
+            "EKSPOR", "EXPORT" -> 50
+            ACTION_ADD_KARYAWAN -> ADD_KARYAWAN_COIN_COST
+            ACTION_REGISTER_CLOUD -> REGISTER_CLOUD_COIN_COST
+            else -> 1
+        }
+    }
+
+    fun deductLocalCoins(client: CoinClientStatus, coinsToDeduct: Int): CoinClientStatus {
+        if (client.isUnlimited || coinsToDeduct <= 0) return client
+        var remaining = coinsToDeduct
+        val hasBuckets = client.coinFree > 0 || client.coinReguler > 0 || client.coinCadangan > 0
+
+        if (!hasBuckets) {
+            val nextTotal = (client.totalCoins - remaining).coerceAtLeast(0)
+            val nextLowWarning = client.lowCoinWarning || (nextTotal in 1..LOW_FREE_COIN_BANNER_THRESHOLD)
+            return client.copy(
+                totalCoins = nextTotal,
+                lowCoinWarning = nextLowWarning,
+                usedCoinAccumulator = client.usedCoinAccumulator + coinsToDeduct
+            )
+        }
+
+        val fromFree = minOf(client.coinFree.coerceAtLeast(0), remaining)
+        val nextFree = (client.coinFree - fromFree).coerceAtLeast(0)
+        remaining -= fromFree
+
+        val fromReguler = minOf(client.coinReguler.coerceAtLeast(0), remaining)
+        val nextReguler = (client.coinReguler - fromReguler).coerceAtLeast(0)
+        remaining -= fromReguler
+
+        val fromCadangan = minOf(client.coinCadangan.coerceAtLeast(0), remaining)
+        val nextCadangan = (client.coinCadangan - fromCadangan).coerceAtLeast(0)
+        val nextCadanganTerpakai = client.cadanganTerpakai + fromCadangan
+        val nextTotal = nextFree + nextReguler + nextCadangan
+        val nextLowWarning = client.lowCoinWarning ||
+            (nextReguler <= LOW_FREE_COIN_BANNER_THRESHOLD && nextTotal in 1..LOW_FREE_COIN_BANNER_THRESHOLD) ||
+            nextFree <= LOW_FREE_COIN_BANNER_THRESHOLD
+
+        return client.copy(
+            coinFree = nextFree,
+            coinReguler = nextReguler,
+            coinCadangan = nextCadangan,
+            totalCoins = nextTotal,
+            lowCoinWarning = nextLowWarning,
+            cadanganTerpakai = nextCadanganTerpakai,
+            stopNextDay = client.stopNextDay || nextCadangan <= 0,
+            usedCoinAccumulator = client.usedCoinAccumulator + coinsToDeduct
+        )
+    }
+
+    fun applyPendingOfflineDeductions(
+        client: CoinClientStatus,
+        pendingEvents: List<PendingCoinTransactionEvent>
+    ): CoinClientStatus {
+        if (client.isUnlimited || pendingEvents.isEmpty()) return client
+        val normalizedClientWa = PhoneNormalizer.normalize08OrNull(client.noWa).orEmpty()
+        val matchingEvents = if (normalizedClientWa.isBlank()) {
+            pendingEvents
+        } else {
+            pendingEvents.filter { ev ->
+                val evWa = PhoneNormalizer.normalize08OrNull(ev.phone08).orEmpty()
+                evWa.isBlank() || evWa == normalizedClientWa
+            }
+        }
+        val totalCost = matchingEvents.sumOf { actionCoinCost(it.actionType) }
+        return deductLocalCoins(client, totalCost)
     }
 
     fun detectTopupSuccess(

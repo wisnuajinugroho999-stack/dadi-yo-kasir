@@ -55,7 +55,6 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -90,6 +89,7 @@ import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.ThemeSelectorDialog
+import com.example.ui.components.TopNotificationSnackbarHost
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.WelcomeTopPopupBanner
 import com.example.ui.theme.DangerRed
@@ -101,6 +101,7 @@ import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.viewmodel.KasirViewModel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
@@ -153,8 +154,9 @@ fun OwnerMainScreen(
     var showThemeSelectorDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
+        viewModel.events.collectLatest { message ->
             if (message.isNotBlank()) {
+                snackbarHostState.currentSnackbarData?.dismiss()
                 snackbarHostState.showSnackbar(
                     message = message,
                     duration = SnackbarDuration.Long
@@ -366,7 +368,6 @@ fun OwnerMainScreen(
     ) {
         Scaffold(
             containerColor = SlateBackground,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 Surface(
                     color = PureWhite,
@@ -591,11 +592,23 @@ fun OwnerMainScreen(
         }
     }
 
-        WelcomeTopPopupBanner(
-            message = welcomeTopPopup,
-            onDismiss = { viewModel.dismissWelcomeTopPopup() },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            TopNotificationSnackbarHost(
+                hostState = snackbarHostState,
+                applyStatusBarsPadding = false
+            )
+            WelcomeTopPopupBanner(
+                message = welcomeTopPopup,
+                onDismiss = { viewModel.dismissWelcomeTopPopup() },
+                applyStatusBarsPadding = false
+            )
+        }
     } // end root Box
 
     if (profileSetupCompleted) {

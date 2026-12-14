@@ -501,6 +501,7 @@ private fun SettleOrderDialog(
 ) {
     var paymentMethod by remember { mutableStateOf("Tunai") }
     var paidText by remember(order.idTransaksi) { mutableStateOf("") }
+    var topErrorMsg by remember(order.idTransaksi) { mutableStateOf<String?>(null) }
     val priorDp = order.bayar.coerceIn(0L, order.totalHarga)
     val remainingDue = (order.totalHarga - priorDp).coerceAtLeast(0L)
     val paidAmount = paidText.toLongOrNull() ?: 0L
@@ -516,6 +517,24 @@ private fun SettleOrderDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!topErrorMsg.isNullOrBlank()) {
+                    Surface(
+                        color = DangerRedContainer,
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pending_settle_top_error_banner")
+                    ) {
+                        Text(
+                            text = topErrorMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DangerRed,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 Text(
                     "Total Tagihan: ${Formatters.rupiah(order.totalHarga)}",
                     style = MaterialTheme.typography.titleMedium,
@@ -545,6 +564,7 @@ private fun SettleOrderDialog(
                             selected = paymentMethod == methodKey,
                             onClick = {
                                 paymentMethod = methodKey
+                                topErrorMsg = null
                                 if (methodKey == "Non-Tunai") paidText = remainingDue.toString()
                             },
                             label = { Text(methodKey) },
@@ -557,7 +577,10 @@ private fun SettleOrderDialog(
                 }
                 OutlinedTextField(
                     value = paidText,
-                    onValueChange = { paidText = it.filter { ch -> ch.isDigit() } },
+                    onValueChange = {
+                        paidText = it.filter { ch -> ch.isDigit() }
+                        topErrorMsg = null
+                    },
                     label = { Text("Nominal Dibayar (Rp)") },
                     prefix = { Text("Rp ") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -570,12 +593,18 @@ private fun SettleOrderDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        OutlinedButton(onClick = { paidText = remainingDue.toString() }) {
+                        OutlinedButton(onClick = {
+                            paidText = remainingDue.toString()
+                            topErrorMsg = null
+                        }) {
                             Text("Uang Pas")
                         }
                         QUICK_CASH_NOMINALS.forEach { nominal ->
                             OutlinedButton(
-                                onClick = { paidText = addQuickCashNominal(paidText, nominal) }
+                                onClick = {
+                                    paidText = addQuickCashNominal(paidText, nominal)
+                                    topErrorMsg = null
+                                }
                             ) {
                                 Text("+${Formatters.rupiah(nominal)}")
                             }
@@ -617,7 +646,12 @@ private fun SettleOrderDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(paymentMethod, paidAmount)
+                    if (paymentMethod == "Tunai" && paidAmount < remainingDue) {
+                        topErrorMsg = "Nominal pembayaran kurang dari sisa tagihan pesanan."
+                    } else {
+                        topErrorMsg = null
+                        onConfirm(paymentMethod, paidAmount)
+                    }
                 }
             ) {
                 Text("Lunasi Sekarang")

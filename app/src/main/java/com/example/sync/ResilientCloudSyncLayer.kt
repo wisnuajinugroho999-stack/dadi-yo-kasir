@@ -103,12 +103,17 @@ object ResilientCloudSyncLayer {
         )
     }
 
-    suspend fun enqueueOfflineCoinEvent(
+    suspend fun getPendingCoinEvents(sessionPrefs: SessionPreferences): List<PendingCoinTransactionEvent> =
+        coinQueueMutex.withLock {
+            CoinCacheCodec.decodePendingEvents(sessionPrefs.getPendingCoinEventsJson())
+        }
+
+    suspend fun enqueueOfflineCoinEventWithStatus(
         sessionPrefs: SessionPreferences,
         phone08: String,
         refCode: String,
         actionType: String = "TRANSAKSI"
-    ): Int = coinQueueMutex.withLock {
+    ): Pair<Int, Boolean> = coinQueueMutex.withLock {
         val existing = CoinCacheCodec.decodePendingEvents(sessionPrefs.getPendingCoinEventsJson())
         if (existing.any { it.refCode == refCode }) {
             _state.value = _state.value.copy(
@@ -116,7 +121,7 @@ object ResilientCloudSyncLayer {
                 isOfflineFallbackActive = true,
                 lastRecoveryMessage = "Transaksi disimpan lokal. Akan disinkronkan otomatis saat online."
             )
-            return@withLock existing.size
+            return@withLock existing.size to false
         }
         val updated = existing + PendingCoinTransactionEvent(
             refCode = refCode,
@@ -130,8 +135,20 @@ object ResilientCloudSyncLayer {
             isOfflineFallbackActive = true,
             lastRecoveryMessage = "Transaksi disimpan lokal (${updated.size} antrean). Sinkron otomatis saat koneksi pulih."
         )
-        updated.size
+        updated.size to true
     }
+
+    suspend fun enqueueOfflineCoinEvent(
+        sessionPrefs: SessionPreferences,
+        phone08: String,
+        refCode: String,
+        actionType: String = "TRANSAKSI"
+    ): Int = enqueueOfflineCoinEventWithStatus(
+        sessionPrefs = sessionPrefs,
+        phone08 = phone08,
+        refCode = refCode,
+        actionType = actionType
+    ).first
 
     suspend fun flushPendingCoinEvents(
         sessionPrefs: SessionPreferences,

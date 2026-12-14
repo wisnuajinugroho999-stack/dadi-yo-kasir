@@ -81,6 +81,7 @@ import com.example.domain.model.VoucherValidationResult
 import com.example.domain.model.addQuickCashNominal
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.OnBrandWhite
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
@@ -322,6 +323,27 @@ fun CheckoutScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (isCadanganDepleted) {
+                item {
+                    Surface(
+                        color = DangerRedContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("checkout_cadangan_depleted_banner")
+                    ) {
+                        Text(
+                            text = "Koin Cadangan habis (0). Isi koin atau beli Paket Unlimited di Pusat Coin untuk transaksi.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DangerRed,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
             item {
                 Text("Rincian Item Pesanan", style = MaterialTheme.typography.titleMedium)
             }
@@ -1352,14 +1374,6 @@ fun CheckoutScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (isCadanganDepleted) {
-                    Text(
-                        text = "Koin Cadangan habis (0). Isi koin atau beli Paket Unlimited di Pusat Coin untuk transaksi.",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DangerRed
-                    )
-                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

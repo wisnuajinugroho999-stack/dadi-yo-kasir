@@ -1160,9 +1160,11 @@ class KasirRepository(
         cashierEmail: String,
         devicePhone: String,
         blocked: Boolean,
-        actor: String = "Admin"
+        actor: String = "Admin",
+        userId: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            val cleanUserId = userId.trim()
             val normEmail = EmailNormalizer.normalizeStrict(cashierEmail)
             val normPhone = PhoneNormalizer.normalize628(devicePhone)
             val session = sessionPrefs.sessionFlow.first()
@@ -1175,26 +1177,28 @@ class KasirRepository(
                     cashierEmail = normEmail,
                     devicePhone = normPhone,
                     blocked = blocked,
-                    clientKey = resolveConfiguredClientKey()
+                    clientKey = resolveConfiguredClientKey(),
+                    userId = cleanUserId
                 )
             }
-            if (normEmail.isNotBlank()) {
-                dao.getUsersOnce()
-                    .filter { EmailNormalizer.normalizeStrict(it.email) == normEmail }
-                    .forEach { u ->
-                        val nextEpoch = extractEpochFromStoredToken(u.sessionToken) + 1
-                        dao.upsertUser(
-                            u.copy(
-                                statusAkun = if (blocked) "BLOCKED" else "ACTIVE",
-                                sessionToken = if (blocked) "REVOKED:$nextEpoch" else buildActiveEpochKey(
-                                    nextEpoch,
-                                    PhoneNormalizer.normalize628(u.activeDevicePhone).ifBlank { PhoneNormalizer.normalize628(u.noTelepon) }
-                                ),
-                                pendingSync = isCloudSyncEnabled()
-                            )
+            dao.getUsersOnce()
+                .filter { u ->
+                    (cleanUserId.isNotBlank() && u.id == cleanUserId) ||
+                        (normEmail.isNotBlank() && EmailNormalizer.normalizeStrict(u.email) == normEmail)
+                }
+                .forEach { u ->
+                    val nextEpoch = extractEpochFromStoredToken(u.sessionToken) + 1
+                    val resolvedPhone = PhoneNormalizer.normalize628(u.activeDevicePhone).ifBlank { PhoneNormalizer.normalize628(u.noTelepon) }
+                    dao.upsertUser(
+                        u.copy(
+                            statusAkun = if (blocked) "BLOCKED" else "ACTIVE",
+                            sessionToken = if (blocked) "REVOKED:$nextEpoch" else {
+                                if (resolvedPhone.isNotBlank()) buildActiveEpochKey(nextEpoch, resolvedPhone) else "ACTIVE"
+                            },
+                            pendingSync = isCloudSyncEnabled()
                         )
-                    }
-            }
+                    )
+                }
             if (normPhone.isNotBlank()) {
                 dao.getCashierDeviceByPhone(normPhone)?.let { dev ->
                     dao.upsertCashierDevice(
@@ -1207,13 +1211,13 @@ class KasirRepository(
             }
             appendLocalDeviceAuditLog(
                 eventType = if (blocked) "ADMIN_BLOCK" else "ADMIN_UNBLOCK",
-                cashierEmail = normEmail,
+                cashierEmail = normEmail.ifBlank { cleanUserId },
                 devicePhone = normPhone,
                 actor = actor,
                 status = if (blocked) "WARNING" else "SUCCESS",
-                detail = if (blocked) "Akun/nomor HP diblokir oleh Admin." else "Blokir akun/nomor HP dicabut Admin."
+                detail = if (blocked) "Akun karyawan diblokir oleh Admin." else "Blokir akun karyawan dicabut Admin."
             )
-            serverMsg.ifBlank { if (blocked) "Akun & nomor HP berhasil diblokir." else "Blokir berhasil dibuka." }
+            serverMsg.ifBlank { if (blocked) "Akun karyawan berhasil diblokir." else "Akun karyawan diaktifkan kembali." }
         }
     }
 
@@ -1781,6 +1785,9 @@ class KasirRepository(
                 status = "SUCCESS",
                 detail = authRes.message.ifBlank { "Login & verifikasi perangkat 1:1 berhasil." }
             )
+        } else {
+            sessionPrefs.clearDeviceBindingContext()
+            cachedBindingHeaders = Triple("", "", "")
         }
         sessionPrefs.saveDatabaseConnection(
             connectionLabel = authRes.user.email.ifBlank { authRes.user.username.ifBlank { "owner@kasirku.app" } },
@@ -2258,8 +2265,12 @@ class KasirRepository(
                     errorCode = "EMAIL_OTP_REQUIRED"
                 )
             }
-            val resolvedActivePhone = PhoneNormalizer.normalize628(user.activeDevicePhone)
-                .ifBlank { existing?.activeDevicePhone.orEmpty() }
+            val resolvedActivePhone = if (user.isOwner) {
+                PhoneNormalizer.normalize628(user.activeDevicePhone)
+                    .ifBlank { existing?.activeDevicePhone.orEmpty() }
+            } else {
+                PhoneNormalizer.normalize628(user.activeDevicePhone)
+            }
             val existingLocalPass = existing?.password?.takeIf { !it.startsWith("$2") }.orEmpty()
             val resolvedPass = if (user.password.isNotBlank() && !user.password.startsWith("$2")) {
                 user.password
@@ -2270,7 +2281,7 @@ class KasirRepository(
                 username = cleanUsername,
                 password = resolvedPass,
                 email = normEmail,
-                noTelepon = norm628.ifBlank { existing?.noTelepon.orEmpty() },
+                noTelepon = if (user.isOwner) norm628.ifBlank { existing?.noTelepon.orEmpty() } else norm628,
                 statusAkun = user.statusAkun.ifBlank { existing?.statusAkun.orEmpty().ifBlank { "ACTIVE" } },
                 activeDevicePhone = resolvedActivePhone,
                 sessionToken = user.sessionToken.ifBlank { existing?.sessionToken.orEmpty() }
@@ -2283,6 +2294,17 @@ class KasirRepository(
             sessionPrefs.touchActivityAt()
             triggerAutomaticSyncIfCloudEnabled()
         }
+    }
+
+    suspend fun getStorePhoneFallback(): String = withContext(Dispatchers.IO) {
+        dao.getStoreSettingsOnce()?.noTelepon.orEmpty()
+    }
+
+    suspend fun getOwnerEmailFallback(): String = withContext(Dispatchers.IO) {
+        val allUsers = dao.getUsersOnce().map { it.toDomain() }
+        allUsers.firstOrNull { it.isOwner && it.email.isNotBlank() }?.email
+            ?: allUsers.firstOrNull { it.email.isNotBlank() }?.email
+            ?: ""
     }
 
     suspend fun recordCustomItemHistory(

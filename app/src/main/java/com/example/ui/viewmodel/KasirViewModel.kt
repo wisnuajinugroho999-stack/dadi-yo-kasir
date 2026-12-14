@@ -128,8 +128,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         val fromPrefs = sessionPrefs.getCoinUserEmail()
         val fromLoggedUser = users.value.firstOrNull { it.id == sess.loggedInUserId }?.email.orEmpty()
         val fromOwner = users.value.firstOrNull { it.isOwner }?.email.orEmpty()
+        val fromDbOwner = if (fromOwner.isBlank()) repository.getOwnerEmailFallback() else ""
         val fromSessionLabel = sess.connectionLabel.takeIf { "@" in it }.orEmpty()
-        val raw = listOf(fromCurrent, fromPrefs, fromLoggedUser, fromOwner, fromSessionLabel)
+        val raw = listOf(fromCurrent, fromPrefs, fromLoggedUser, fromOwner, fromDbOwner, fromSessionLabel)
             .firstOrNull { it.isNotBlank() }
             .orEmpty()
         val clean = raw.trim().lowercase()
@@ -906,19 +907,25 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             onSuccess = { consumed ->
                 sessionPrefs.markCloudRegistered(phone)
                 val currentSnap = _coinUiState.value.statusSnapshot
-                val nextSnap = if (consumed.client != null) {
-                    (currentSnap ?: CoinStatusSnapshot()).copy(client = consumed.client)
-                } else currentSnap
+                val nextSnap = buildSnapshotAfterConsume(
+                    currentSnap = currentSnap,
+                    consumed = consumed,
+                    fallbackCost = CoinRuleHelper.REGISTER_CLOUD_COIN_COST
+                )
                 _coinUiState.value = _coinUiState.value.copy(
                     phone08 = phone,
                     userEmail = activeEmail.ifBlank { _coinUiState.value.userEmail },
                     isCloudRegistered = true,
                     statusSnapshot = nextSnap,
                     lastError = null,
-                    lastErrorType = null
+                    lastErrorType = null,
+                    lastUpdatedLabel = Formatters.currentTime()
                 )
                 if (nextSnap != null) {
                     persistCoinSnapshotAndEvaluateRules(nextSnap)
+                }
+                if (consumed.client == null) {
+                    viewModelScope.launch { refreshCoinStatus(silent = true) }
                 }
                 Result.success(Unit)
             },
@@ -2897,48 +2904,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             emitMessage("Kata sandi karyawan wajib diisi.")
             return
         }
-        val rawEmail = email.trim().ifBlank { existingUser?.email.orEmpty() }
-        val normEmail = if (rawEmail.isNotBlank()) EmailNormalizer.normalizeStrict(rawEmail) else ""
-        if (rawEmail.isNotBlank() && normEmail.isBlank()) {
-            emitMessage("Format email kasir (Gmail) tidak valid.")
-            return
-        }
-        val rawPhone = noTelepon.trim().ifBlank { existingUser?.noTelepon.orEmpty() }
-        val norm628 = PhoneNormalizer.normalize628(rawPhone)
-        if (norm628.isBlank()) {
-            emitMessage("Nomor HP / WhatsApp karyawan wajib diisi dalam format 08... atau 628... (10-14 digit).")
-            return
-        }
-        if (existingUser != null) {
-            val oldBound = PhoneNormalizer.normalize628(existingUser.activeDevicePhone)
-                .ifBlank { PhoneNormalizer.normalize628(existingUser.noTelepon) }
-            if (oldBound.isNotBlank() && norm628 != oldBound) {
-                emitMessage("Untuk mengganti nomor HP karyawan, wajib verifikasi kode OTP dari email karyawan melalui tombol Ganti No HP.")
-                return
-            }
-        }
         val cleanUsername = username.trim()
         val duplicateUsername = users.value.any {
             it.username.trim().equals(cleanUsername, ignoreCase = true) && it.id != existingId
         }
         if (duplicateUsername) {
             emitMessage("Username '$cleanUsername' sudah dipakai oleh akun lain. Silakan buat username lain.")
-            return
-        }
-        if (normEmail.isNotBlank()) {
-            val duplicateEmail = users.value.any {
-                it.id != existingId && EmailNormalizer.normalizeStrict(it.email) == normEmail
-            }
-            if (duplicateEmail) {
-                emitMessage("Email '$normEmail' sudah dipakai oleh akun kasir lain.")
-                return
-            }
-        }
-        val duplicatePhone = users.value.any {
-            it.id != existingId && PhoneNormalizer.normalize628(it.noTelepon) == norm628
-        } || PhoneNormalizer.normalize628(storeSettings.value.noTelepon) == norm628
-        if (duplicatePhone) {
-            emitMessage("Nomor HP sudah terdaftar pada akun lain.")
             return
         }
 
@@ -2949,8 +2920,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val conflictMsg = repository.findEmployeeDuplicateConflict(
                     username = cleanUsername,
-                    normalizedEmail = normEmail,
-                    normalizedPhone628 = norm628,
+                    normalizedEmail = "",
+                    normalizedPhone628 = "",
                     excludeUserId = existingId
                 )
                 if (conflictMsg != null) {
@@ -3022,10 +2993,22 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
                     val consumed = deductRes.getOrNull()
-                    if (consumed?.client != null) {
-                        val nextSnap = (_coinUiState.value.statusSnapshot ?: CoinStatusSnapshot()).copy(client = consumed.client)
-                        _coinUiState.value = _coinUiState.value.copy(statusSnapshot = nextSnap)
-                        persistCoinSnapshotAndEvaluateRules(nextSnap)
+                    if (consumed != null) {
+                        val nextSnap = buildSnapshotAfterConsume(
+                            currentSnap = _coinUiState.value.statusSnapshot,
+                            consumed = consumed,
+                            fallbackCost = CoinRuleHelper.ADD_KARYAWAN_COIN_COST
+                        )
+                        if (nextSnap != null) {
+                            _coinUiState.value = _coinUiState.value.copy(
+                                statusSnapshot = nextSnap,
+                                lastUpdatedLabel = Formatters.currentTime()
+                            )
+                            persistCoinSnapshotAndEvaluateRules(nextSnap)
+                        }
+                        if (consumed.client == null) {
+                            viewModelScope.launch { refreshCoinStatus(silent = true) }
+                        }
                     }
                 }
                 _busyMessage.value = "Menyimpan data karyawan..."
@@ -3036,18 +3019,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     username = cleanUsername,
                     password = resolvedPassword,
                     role = "Kasir",
-                    email = normEmail,
+                    email = "",
                     fotoUrl = fotoUrl,
-                    noTelepon = norm628,
+                    noTelepon = "",
                     tokenKasir = generatedToken,
                     statusAkun = existingUser?.statusAkun?.ifBlank { "ACTIVE" } ?: "ACTIVE",
-                    activeDevicePhone = existingUser?.activeDevicePhone.orEmpty(),
+                    activeDevicePhone = "",
                     sessionToken = existingUser?.sessionToken.orEmpty()
                 )
                 val res = repository.upsertUser(user)
                 res.onSuccess {
                     if (isNewEmployee) {
-                        logActivity("Karyawan", "Tambah Karyawan (75 Koin)", "${user.nama} ($norm628) ditambahkan")
+                        logActivity("Karyawan", "Tambah Karyawan (75 Koin)", "${user.nama} (@${user.username}) ditambahkan")
                         emitMessage("Karyawan '${user.nama}' tersimpan (-75 Koin)! Token: $generatedToken")
                     } else {
                         emitMessage("Akun karyawan '${user.nama}' tersimpan!")
@@ -3112,10 +3095,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 sessionPrefs.setLoggedInUserId(matched.id, matched.role)
                 sessionPrefs.setSelectedUserRole("KARYAWAN")
                 sessionPrefs.setProfileSetupCompleted(true)
-                val resolvedPhone = matched.activeDevicePhone
+                val resolvedPhone = storeSettings.value.noTelepon
+                    .ifBlank { repository.getStorePhoneFallback() }
+                    .ifBlank { matched.activeDevicePhone }
                     .ifBlank { matched.noTelepon }
-                    .ifBlank { storeSettings.value.noTelepon }
-                ensureCoinSyncedAfterAuth(rawPhone = resolvedPhone, rawEmail = matched.email)
+                val resolvedEmail = matched.email
+                    .ifBlank { repository.getOwnerEmailFallback() }
+                ensureCoinSyncedAfterAuth(rawPhone = resolvedPhone, rawEmail = resolvedEmail)
                 SyncCoordinator.onAppForeground(context, force = true)
                 showWelcomeTopPopup(matched)
                 onSuccess(matched)
@@ -3144,18 +3130,6 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val normEmail = if (cashierEmail.isNotBlank()) EmailNormalizer.normalizeStrict(cashierEmail) else ""
             val normPhone = if (devicePhone.isNotBlank()) PhoneNormalizer.normalize628(devicePhone) else ""
 
-            if (cashierEmail.isNotBlank() && normEmail.isBlank()) {
-                val friendly = DeviceBindingErrorMapper.map("INVALID_EMAIL", "Format email kasir (Gmail) tidak valid.")
-                _deviceAuthError.value = friendly
-                emitMessage(friendly.message)
-                return@launch
-            }
-            if (devicePhone.isNotBlank() && normPhone.isBlank()) {
-                val friendly = DeviceBindingErrorMapper.map("INVALID_DEVICE_PHONE", "Format nomor HP perangkat wajib valid (08... atau 628...).")
-                _deviceAuthError.value = friendly
-                emitMessage(friendly.message)
-                return@launch
-            }
             if (cleanUser.isBlank() || password.isBlank() || cleanToken.isBlank()) {
                 emitMessage("Username, kata sandi, dan token kasir dari admin wajib diisi.")
                 return@launch
@@ -3165,7 +3139,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             var explicitServerError: String? = null
             if (networkMonitor.isCurrentlyOnline()) {
                 _isBusy.value = true
-                _busyMessage.value = "Memverifikasi akun, perangkat 1:1 & token kasir..."
+                _busyMessage.value = "Memverifikasi username, sandi & token kasir..."
                 val serverRes = withTimeoutOrNull(10_000L) {
                     repository.loginByCashierCredentialsOnServer(
                         username = cleanUser,
@@ -3195,28 +3169,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 emitMessage(explicitServerError)
                 return@launch
             }
-            if (matched == null && normEmail.isNotBlank() && normPhone.isNotBlank()) {
-                val localBindRes = repository.authenticateCashierDeviceLocal(
-                    cashierEmail = normEmail,
-                    username = cleanUser,
-                    password = password,
-                    tokenKasir = cleanToken,
-                    devicePhone = normPhone,
-                    deviceLabel = deviceLabel
-                )
-                if (localBindRes.isSuccess) {
-                    matched = localBindRes.getOrNull()?.user
-                } else {
-                    val err = localBindRes.exceptionOrNull()
-                    val apiErr = err as? PrivateApiException
-                    val readable = apiErr?.message ?: err?.message.orEmpty()
-                    if (apiErr != null) {
-                        _deviceAuthError.value = DeviceBindingErrorMapper.map(apiErr.errorCode, readable)
-                    }
-                    emitMessage(readable.ifBlank { "Gagal memverifikasi perangkat kasir." })
-                    return@launch
-                }
-            } else if (matched == null) {
+            if (matched == null) {
                 val localUsers = users.value.ifEmpty {
                     withContext(Dispatchers.IO) { db.kasirDao().getUsersOnce().map { it.toDomain() } }
                 }
@@ -3243,11 +3196,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 sessionPrefs.setLoggedInUserId(matched.id, matched.role)
                 sessionPrefs.setSelectedUserRole("KARYAWAN")
                 sessionPrefs.setProfileSetupCompleted(true)
-                val resolvedPhone = matched.activeDevicePhone
+                val resolvedPhone = storeSettings.value.noTelepon
+                    .ifBlank { repository.getStorePhoneFallback() }
+                    .ifBlank { matched.activeDevicePhone }
                     .ifBlank { matched.noTelepon }
                     .ifBlank { normPhone }
-                    .ifBlank { storeSettings.value.noTelepon }
-                val resolvedEmail = matched.email.ifBlank { normEmail }
+                val resolvedEmail = matched.email
+                    .ifBlank { normEmail }
+                    .ifBlank { repository.getOwnerEmailFallback() }
                 ensureCoinSyncedAfterAuth(rawPhone = resolvedPhone, rawEmail = resolvedEmail)
                 if (sessionState.value.isCloudDatabase) {
                     SyncCoordinator.ensurePeriodicBackgroundSync(context)
@@ -3512,18 +3468,25 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun adminSetCashierOrDeviceBlocked(
-        cashierEmail: String,
-        devicePhone: String,
-        blocked: Boolean
+        cashierEmail: String = "",
+        devicePhone: String = "",
+        blocked: Boolean,
+        userId: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            _busyMessage.value = if (blocked) "Memblokir akun & perangkat..." else "Membuka blokir akun & perangkat..."
+            _busyMessage.value = if (blocked) "Memblokir akun karyawan..." else "Membuka blokir akun karyawan..."
             val actor = currentUser.value?.username?.ifBlank { "Admin" } ?: "Admin"
-            val res = repository.setCashierOrDeviceBlocked(cashierEmail, devicePhone, blocked, actor)
+            val res = repository.setCashierOrDeviceBlocked(
+                cashierEmail = cashierEmail,
+                devicePhone = devicePhone,
+                blocked = blocked,
+                actor = actor,
+                userId = userId
+            )
             _isBusy.value = false
             res.onSuccess { msg ->
-                logActivity("Perangkat", if (blocked) "Blokir Kasir" else "Buka Blokir Kasir", "$cashierEmail ($devicePhone)")
+                logActivity("Karyawan", if (blocked) "Blokir Karyawan" else "Aktifkan Karyawan", userId.ifBlank { cashierEmail }.ifBlank { devicePhone })
                 emitMessage(msg)
             }.onFailure { err ->
                 emitMessage("Gagal memperbarui blokir: ${PrivateApiClient.extractReadableError(err)}")
@@ -4793,7 +4756,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
             val pkgErr = if (pkgRes.packages.isEmpty()) pkgRes.errorMessage else null
             statusRes.onSuccess { snapshot ->
-                val effectiveSnapshot = if (flushedClient != null) snapshot.copy(client = flushedClient) else snapshot
+                val remainingPending = ResilientCloudSyncLayer.getPendingCoinEvents(sessionPrefs)
+                val baseClient = if (flushedClient != null && flushedClient.usableCoins < snapshot.client.usableCoins) {
+                    flushedClient
+                } else {
+                    snapshot.client
+                }
+                val reconciledClient = if (remainingPending.isNotEmpty()) {
+                    CoinRuleHelper.applyPendingOfflineDeductions(baseClient, remainingPending)
+                } else {
+                    baseClient
+                }
+                val effectiveSnapshot = snapshot.copy(client = reconciledClient)
                 _coinUiState.value = _coinUiState.value.copy(
                     phone08 = savedPhone,
                     userEmail = activeEmail.ifBlank { _coinUiState.value.userEmail },
@@ -4803,6 +4777,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     packages = pkgRes.packages,
                     packagesError = pkgErr,
                     lastPackageSyncMs = pkgRes.lastSyncMs,
+                    pendingOfflineCoinCount = remainingPending.size,
                     lastError = null,
                     lastErrorType = null,
                     lastUpdatedLabel = Formatters.currentTime()
@@ -4929,20 +4904,28 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 val (statusRes, pkgRes) = pair
                 val pkgErr = if (pkgRes.packages.isEmpty()) pkgRes.errorMessage else null
                 statusRes.onSuccess { snapshot ->
+                    val remainingPending = ResilientCloudSyncLayer.getPendingCoinEvents(sessionPrefs)
+                    val reconciledClient = if (remainingPending.isNotEmpty()) {
+                        CoinRuleHelper.applyPendingOfflineDeductions(snapshot.client, remainingPending)
+                    } else {
+                        snapshot.client
+                    }
+                    val effectiveSnapshot = snapshot.copy(client = reconciledClient)
                     _coinUiState.value = _coinUiState.value.copy(
                         phone08 = phone08,
                         userEmail = activeEmail.ifBlank { _coinUiState.value.userEmail },
                         isLoadingStatus = false,
                         isLoadingPackages = false,
-                        statusSnapshot = snapshot,
+                        statusSnapshot = effectiveSnapshot,
                         packages = pkgRes.packages,
                         packagesError = pkgErr,
                         lastPackageSyncMs = pkgRes.lastSyncMs,
+                        pendingOfflineCoinCount = remainingPending.size,
                         lastError = null,
                         lastErrorType = null,
                         lastUpdatedLabel = Formatters.currentTime()
                     )
-                    persistCoinSnapshotAndEvaluateRules(snapshot)
+                    persistCoinSnapshotAndEvaluateRules(effectiveSnapshot)
                     clearCoinBindingMismatchIfResolved()
                 }.onFailure { err ->
                     val coinErr = err as? CoinServerException
@@ -5030,11 +5013,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         return res.fold(
             onSuccess = { consumed ->
                 val currentSnap = _coinUiState.value.statusSnapshot
-                val nextSnap = if (consumed.client != null) {
-                    (currentSnap ?: CoinStatusSnapshot()).copy(client = consumed.client)
-                } else {
-                    currentSnap
-                }
+                val nextSnap = buildSnapshotAfterConsume(
+                    currentSnap = currentSnap,
+                    consumed = consumed,
+                    fallbackCost = 1
+                )
                 _coinUiState.value = _coinUiState.value.copy(
                     isCoinActionBusy = false,
                     statusSnapshot = nextSnap,
@@ -5044,6 +5027,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 if (nextSnap != null) {
                     persistCoinSnapshotAndEvaluateRules(nextSnap)
+                }
+                if (consumed.client == null) {
+                    viewModelScope.launch { refreshCoinStatus(silent = true) }
                 }
                 true
             },
@@ -5064,17 +5050,29 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     true
                 } else if (ResilientCloudSyncLayer.isTransientOutage(errType)) {
                     // Resilient fallback: NEVER fail checkout during Cloud/network outage.
-                    val queuedCount = ResilientCloudSyncLayer.enqueueOfflineCoinEvent(
+                    val (queuedCount, wasNewlyQueued) = ResilientCloudSyncLayer.enqueueOfflineCoinEventWithStatus(
                         sessionPrefs = sessionPrefs,
                         phone08 = savedPhone,
                         refCode = refCode
                     )
+                    val currentSnap = _coinUiState.value.statusSnapshot
+                        ?: CoinCacheCodec.decodeStatusSnapshot(sessionPrefs.getCoinStatusCacheJson())
+                    val nextSnap = if (wasNewlyQueued && currentSnap != null && !currentSnap.maintenanceMode && !currentSnap.client.isUnlimited) {
+                        currentSnap.copy(client = CoinRuleHelper.deductLocalCoins(currentSnap.client, 1))
+                    } else {
+                        currentSnap
+                    }
                     _coinUiState.value = _coinUiState.value.copy(
                         isCoinActionBusy = false,
+                        statusSnapshot = nextSnap,
                         pendingOfflineCoinCount = queuedCount,
                         lastError = null,
-                        lastErrorType = null
+                        lastErrorType = null,
+                        lastUpdatedLabel = if (wasNewlyQueued && nextSnap != null) Formatters.currentTime() else _coinUiState.value.lastUpdatedLabel
                     )
+                    if (wasNewlyQueued && nextSnap != null) {
+                        persistCoinSnapshotAndEvaluateRules(nextSnap)
+                    }
                     emitMessage("Koneksi cloud terganggu — transaksi tetap disimpan di perangkat (antrean: $queuedCount) & sinkron otomatis saat online.")
                     true
                 } else {
@@ -5090,6 +5088,22 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         )
+    }
+
+    private fun buildSnapshotAfterConsume(
+        currentSnap: CoinStatusSnapshot?,
+        consumed: com.example.domain.model.CoinConsumeResult,
+        fallbackCost: Int
+    ): CoinStatusSnapshot? {
+        if (consumed.client != null) {
+            return (currentSnap ?: CoinStatusSnapshot()).copy(client = consumed.client)
+        }
+        val baseSnap = currentSnap ?: return null
+        if (baseSnap.maintenanceMode || baseSnap.client.isUnlimited) {
+            return baseSnap
+        }
+        val cost = consumed.coinsCharged.takeIf { it > 0 } ?: fallbackCost
+        return baseSnap.copy(client = CoinRuleHelper.deductLocalCoins(baseSnap.client, cost))
     }
 
     fun runExportWithCoinCharge(
@@ -5126,11 +5140,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             _isBusy.value = false
             res.onSuccess { consumed ->
                 val currentSnap = _coinUiState.value.statusSnapshot
-                val nextSnap = if (consumed.client != null) {
-                    (currentSnap ?: CoinStatusSnapshot()).copy(client = consumed.client)
-                } else {
-                    currentSnap
-                }
+                val nextSnap = buildSnapshotAfterConsume(
+                    currentSnap = currentSnap,
+                    consumed = consumed,
+                    fallbackCost = 50
+                )
                 _coinUiState.value = _coinUiState.value.copy(
                     isCoinActionBusy = false,
                     statusSnapshot = nextSnap,

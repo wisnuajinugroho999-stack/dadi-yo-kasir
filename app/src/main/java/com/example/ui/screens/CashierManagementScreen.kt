@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -18,10 +16,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
@@ -38,11 +33,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.domain.model.CashierDeviceRecord
-import com.example.domain.model.DeviceAuditLogRecord
-import com.example.domain.model.DeviceTransferRequestRecord
-import com.example.domain.model.EmailNormalizer
-import com.example.domain.model.PhoneNormalizer
 import com.example.domain.model.UserAccount
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
@@ -50,7 +40,6 @@ import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.OnDangerRedContainer
 import com.example.ui.theme.OnSuccessGreenContainer
 import com.example.ui.theme.PrimaryBlue
-import com.example.ui.theme.PrimaryBlueContainer
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateBorder
@@ -59,30 +48,16 @@ import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
 
 @Composable
 fun CashierManagementScreen(viewModel: KasirViewModel) {
     val users by viewModel.users.collectAsStateWithLifecycle()
-    val cashierDevices by viewModel.cashierDevices.collectAsStateWithLifecycle()
-    val transferRequests by viewModel.deviceTransferRequests.collectAsStateWithLifecycle()
-    val auditLogs by viewModel.deviceAuditLogs.collectAsStateWithLifecycle()
     val cashiers = remember(users) { users.filter { !it.isAdmin } }
-    val pendingRequestCount = remember(transferRequests) {
-        transferRequests.count { it.status.equals("PENDING", ignoreCase = true) }
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.refreshAdminDeviceOverview()
-    }
 
     var showDialog by remember { mutableStateOf(false) }
     var editingCashier by remember { mutableStateOf<UserAccount?>(null) }
     var generatedTokenPopup by remember { mutableStateOf<Triple<String, String, String>?>(null) } // nama, username, token
-    var transferTargetCashier by remember { mutableStateOf<UserAccount?>(null) }
-    var showAuditOverviewDialog by remember { mutableStateOf(false) }
 
     val clipboardManager = LocalClipboardManager.current
 
@@ -97,35 +72,11 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Daftar Akun Karyawan (${cashiers.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = SlateTextPrimary
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.refreshAdminDeviceOverview()
-                            showAuditOverviewDialog = true
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("admin_device_audit_button"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (pendingRequestCount > 0) "Audit & Transfer ($pendingRequestCount)" else "Audit & Perangkat",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+                Text(
+                    text = "Daftar Akun Karyawan (${cashiers.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SlateTextPrimary
+                )
             }
 
             if (cashiers.isEmpty()) {
@@ -145,14 +96,7 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
                 }
             } else {
                 items(cashiers, key = { it.id }) { kasir ->
-                    val boundDevice = remember(cashierDevices, kasir.activeDevicePhone, kasir.email) {
-                        cashierDevices.firstOrNull {
-                            (kasir.activeDevicePhone.isNotBlank() && it.devicePhone == kasir.activeDevicePhone) ||
-                                (kasir.email.isNotBlank() && it.boundEmail.equals(kasir.email, ignoreCase = true) && it.isActiveBound)
-                        }
-                    }
-                    val activePhone = kasir.activeDevicePhone.ifBlank { boundDevice?.devicePhone.orEmpty() }
-                    val isBlocked = kasir.isBlocked || (boundDevice?.isBlocked == true)
+                    val isBlocked = kasir.isBlocked
 
                     Card(
                         shape = RoundedCornerShape(14.dp),
@@ -173,22 +117,12 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(kasir.nama, style = MaterialTheme.typography.titleMedium, color = SlateTextPrimary)
-                                    if (kasir.email.isNotBlank()) {
-                                        Text(
-                                            text = "Email: ${kasir.email}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SlateTextSecondary
-                                        )
-                                    }
                                     Text(
                                         buildString {
                                             if (kasir.username.isNotBlank()) {
                                                 append("Username: ${kasir.username} • ")
                                             }
                                             append("Token: ${kasir.tokenKasir.ifBlank { "KASIR-XXXXXX" }}")
-                                            if (kasir.noTelepon.isNotBlank()) {
-                                                append(" • HP: ${kasir.noTelepon}")
-                                            }
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = PrimaryBlue,
@@ -233,74 +167,34 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
                                 }
                             }
 
-                            Surface(
-                                color = when {
-                                    isBlocked -> DangerRedContainer
-                                    activePhone.isNotBlank() -> SuccessGreenContainer
-                                    else -> SlateBackground
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = when {
-                                        isBlocked -> "Status: DIBLOKIR (${activePhone.ifBlank { "Belum terikat" }})"
-                                        activePhone.isNotBlank() -> "1 Email = 1 No HP ($activePhone) • Bebas Device"
-                                        else -> "Belum mengikat nomor HP (auto-bind 1:1 saat login pertama)."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = when {
-                                        isBlocked -> OnDangerRedContainer
-                                        activePhone.isNotBlank() -> OnSuccessGreenContainer
-                                        else -> SlateTextSecondary
-                                    },
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (activePhone.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            viewModel.adminUnbindCashierDevice(
-                                                cashierEmail = kasir.email,
-                                                devicePhone = activePhone
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 48.dp)
-                                            .testTag("cashier_unbind_${kasir.id}"),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Unbind", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = { transferTargetCashier = kasir },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("cashier_transfer_${kasir.id}"),
+                                Surface(
+                                    color = if (isBlocked) DangerRedContainer else SuccessGreenContainer,
                                     shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Ganti No HP", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        text = if (isBlocked) {
+                                            "Status: DIBLOKIR (Akses kasir dinonaktifkan)"
+                                        } else {
+                                            "Status: AKTIF • Login via Username, Sandi & Token"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isBlocked) OnDangerRedContainer else OnSuccessGreenContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = {
                                         viewModel.adminSetCashierOrDeviceBlocked(
+                                            userId = kasir.id,
                                             cashierEmail = kasir.email,
-                                            devicePhone = activePhone,
+                                            devicePhone = kasir.activeDevicePhone,
                                             blocked = !isBlocked
                                         )
                                     },
@@ -308,11 +202,10 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
                                         contentColor = if (isBlocked) SuccessGreen else DangerRed
                                     ),
                                     modifier = Modifier
-                                        .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("cashier_block_toggle_${kasir.id}"),
                                     shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (isBlocked) Icons.Default.CheckCircle else Icons.Default.Block,
@@ -361,64 +254,22 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
             initial = editingCashier,
             viewModel = viewModel,
             onDismiss = { showDialog = false },
-            onSave = { nama, username, password, confirmPassword, noTelepon, fotoUrl, email ->
+            onSave = { nama, username, password, confirmPassword ->
                 viewModel.saveCashier(
                     existingId = editingCashier?.id,
                     nama = nama,
                     username = username,
                     password = password,
                     confirmPassword = confirmPassword,
-                    noTelepon = noTelepon,
-                    fotoUrl = fotoUrl,
-                    email = email
+                    noTelepon = "",
+                    fotoUrl = editingCashier?.fotoUrl.orEmpty(),
+                    email = ""
                 ) { token ->
                     showDialog = false
                     generatedTokenPopup = Triple(nama.trim(), username.trim(), token)
                     clipboardManager.setText(AnnotatedString(token))
                 }
             }
-        )
-    }
-
-    transferTargetCashier?.let { target ->
-        AdminTransferDeviceDialog(
-            viewModel = viewModel,
-            cashier = target,
-            onDismiss = { transferTargetCashier = null },
-            onConfirmTransfer = { newPhone, newLabel, otpCode, onErr ->
-                viewModel.adminTransferCashierDevice(
-                    cashierEmail = target.email,
-                    newDevicePhone = newPhone,
-                    newDeviceLabel = newLabel,
-                    otpCode = otpCode,
-                    onDone = { transferTargetCashier = null },
-                    onError = onErr
-                )
-            }
-        )
-    }
-
-    if (showAuditOverviewDialog) {
-        AdminDeviceAuditDialog(
-            devices = cashierDevices,
-            requests = transferRequests,
-            logs = auditLogs,
-            onApproveTransfer = { req ->
-                val matched = cashiers.firstOrNull { it.email.equals(req.cashierEmail, true) }
-                showAuditOverviewDialog = false
-                if (matched != null) {
-                    transferTargetCashier = matched
-                } else {
-                    viewModel.emitMessage("Gunakan menu Ganti No HP dengan OTP email ${req.cashierEmail}.")
-                }
-            },
-            onUnbindDevice = { dev ->
-                viewModel.adminUnbindCashierDevice(
-                    cashierEmail = dev.boundEmail,
-                    devicePhone = dev.devicePhone
-                )
-            },
-            onDismiss = { showAuditOverviewDialog = false }
         )
     }
 
@@ -472,281 +323,24 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
 }
 
 @Composable
-private fun AdminTransferDeviceDialog(
-    viewModel: KasirViewModel,
-    cashier: UserAccount,
-    onDismiss: () -> Unit,
-    onConfirmTransfer: (newPhone: String, newLabel: String, otpCode: String, onError: (String) -> Unit) -> Unit
-) {
-    val existingPhone = remember(cashier) {
-        PhoneNormalizer.normalize628(cashier.activeDevicePhone)
-            .ifBlank { PhoneNormalizer.normalize628(cashier.noTelepon) }
-    }
-    val requiresOtp = existingPhone.isNotBlank()
-    var newPhone by remember { mutableStateOf("") }
-    var newLabel by remember { mutableStateOf("Bebas Device") }
-    var otpSent by remember { mutableStateOf(false) }
-    var otpCode by remember { mutableStateOf("") }
-    var statusMsg by remember { mutableStateOf<String?>(null) }
-    var statusIsError by remember { mutableStateOf(false) }
-    val normPhone = remember(newPhone) { PhoneNormalizer.normalize628(newPhone) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ganti Nomor HP Kasir (OTP Email)") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = if (requiresOtp) {
-                        "1 Email = 1 No HP • Bebas Device. Mengganti nomor HP ${cashier.nama} ($existingPhone) wajib verifikasi OTP 6 digit ke email ${cashier.email.ifBlank { cashier.username }}."
-                    } else {
-                        "Ikat nomor HP 1:1 untuk akun ${cashier.nama} (${cashier.email.ifBlank { cashier.username }})."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SlateTextSecondary
-                )
-                if (!statusMsg.isNullOrBlank()) {
-                    Surface(
-                        color = if (statusIsError) DangerRedContainer else SuccessGreenContainer,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("admin_transfer_status_banner")
-                    ) {
-                        Text(
-                            text = statusMsg.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (statusIsError) OnDangerRedContainer else OnSuccessGreenContainer,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = newPhone,
-                    onValueChange = { raw -> newPhone = raw.filter { ch -> ch.isDigit() || ch == '+' } },
-                    label = { Text("Nomor HP Baru (08... / 628...) *") },
-                    singleLine = true,
-                    enabled = !otpSent,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    isError = newPhone.isNotBlank() && normPhone.isBlank(),
-                    modifier = Modifier.fillMaxWidth().testTag("admin_transfer_phone_input")
-                )
-                if (requiresOtp && otpSent) {
-                    OutlinedTextField(
-                        value = otpCode,
-                        onValueChange = { raw -> otpCode = raw.filter(Char::isDigit).take(6) },
-                        label = { Text("Kode OTP dari Email Kasir (6 Digit) *") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth().testTag("admin_transfer_otp_input")
-                    )
-                    TextButton(
-                        onClick = {
-                            statusMsg = null
-                            viewModel.requestPhoneChangeOtp(
-                                email = cashier.email,
-                                newPhone = normPhone,
-                                reason = "Admin ganti nomor HP kasir",
-                                deviceLabel = newLabel,
-                                onOtpSent = { msg ->
-                                    statusIsError = false
-                                    statusMsg = msg
-                                },
-                                onError = { err ->
-                                    statusIsError = true
-                                    statusMsg = err
-                                }
-                            )
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("admin_transfer_resend_otp_button")
-                    ) {
-                        Text("Kirim Ulang Kode OTP")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (requiresOtp && !otpSent) {
-                Button(
-                    onClick = {
-                        statusMsg = null
-                        viewModel.requestPhoneChangeOtp(
-                            email = cashier.email,
-                            newPhone = normPhone,
-                            reason = "Admin ganti nomor HP kasir",
-                            deviceLabel = newLabel,
-                            onOtpSent = { msg ->
-                                statusIsError = false
-                                statusMsg = msg
-                                otpSent = true
-                            },
-                            onError = { err ->
-                                statusIsError = true
-                                statusMsg = err
-                            }
-                        )
-                    },
-                    enabled = normPhone.isNotBlank() && cashier.email.isNotBlank() && normPhone != existingPhone,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("admin_transfer_send_otp_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                ) {
-                    Text("Kirim OTP ke Email")
-                }
-            } else {
-                Button(
-                    onClick = {
-                        statusMsg = null
-                        onConfirmTransfer(normPhone, newLabel, otpCode) { err ->
-                            statusIsError = true
-                            statusMsg = err
-                        }
-                    },
-                    enabled = normPhone.isNotBlank() && cashier.email.isNotBlank() && (!requiresOtp || otpCode.length == 6),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("admin_transfer_confirm_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                ) {
-                    Text(if (requiresOtp) "Verifikasi OTP & Ganti No HP" else "Ikat Nomor HP 1:1")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
-        }
-    )
-}
-
-@Composable
-private fun AdminDeviceAuditDialog(
-    devices: List<CashierDeviceRecord>,
-    requests: List<DeviceTransferRequestRecord>,
-    logs: List<DeviceAuditLogRecord>,
-    onApproveTransfer: (DeviceTransferRequestRecord) -> Unit,
-    onUnbindDevice: (CashierDeviceRecord) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Status 1 Email = 1 No HP & Audit Log") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Permintaan Ganti Nomor HP (${requests.size})", style = MaterialTheme.typography.titleSmall, color = PrimaryBlue)
-                if (requests.isEmpty()) {
-                    Text("Belum ada riwayat permintaan ganti nomor HP.", style = MaterialTheme.typography.bodySmall, color = SlateTextMuted)
-                } else {
-                    requests.take(10).forEach { req ->
-                        Surface(
-                            color = SlateBackground,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, SlateBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("${req.cashierEmail} -> ${req.requestedDevicePhone}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                Text("Status: ${req.status} • Alasan: ${req.reason.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
-                                if (req.status.equals("PENDING", ignoreCase = true)) {
-                                    OutlinedButton(
-                                        onClick = { onApproveTransfer(req) },
-                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                    ) {
-                                        Text("Verifikasi OTP Email Kasir")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-                Text("Perangkat Terdaftar (${devices.size})", style = MaterialTheme.typography.titleSmall, color = PrimaryBlue)
-                if (devices.isEmpty()) {
-                    Text("Belum ada perangkat terikat.", style = MaterialTheme.typography.bodySmall, color = SlateTextMuted)
-                } else {
-                    devices.forEach { dev ->
-                        Surface(
-                            color = SlateBackground,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, SlateBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${dev.devicePhone} (${dev.statusDevice})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    Text("Email: ${dev.boundEmail.ifBlank { "-" }} • ${dev.deviceLabel}", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
-                                }
-                                if (dev.isActiveBound) {
-                                    TextButton(onClick = { onUnbindDevice(dev) }) {
-                                        Text("Unbind", color = DangerRed)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-                Text("Audit Aktivitas (${logs.size})", style = MaterialTheme.typography.titleSmall, color = PrimaryBlue)
-                if (logs.isEmpty()) {
-                    Text("Belum ada log audit.", style = MaterialTheme.typography.bodySmall, color = SlateTextMuted)
-                } else {
-                    logs.take(15).forEach { log ->
-                        Surface(
-                            color = PureWhite,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, SlateBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(8.dp)) {
-                                Text("${log.eventType} (${log.status})", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = PrimaryBlue)
-                                Text("${log.cashierEmail.ifBlank { "-" }} • ${log.devicePhone.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall, color = SlateTextPrimary)
-                                if (log.detail.isNotBlank()) {
-                                    Text(log.detail, style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup") }
-        }
-    )
-}
-
-@Composable
 private fun CashierFormDialog(
     initial: UserAccount?,
     viewModel: KasirViewModel,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String, String) -> Unit
+    onSave: (String, String, String, String) -> Unit
 ) {
     val sanitizedInitialPassword = remember(initial) {
         initial?.password?.takeIf { !it.startsWith("$2") }.orEmpty()
     }
     var nama by remember { mutableStateOf(initial?.nama ?: "") }
-    var email by remember { mutableStateOf(initial?.email ?: "") }
     var username by remember { mutableStateOf(initial?.username ?: "") }
     var password by remember { mutableStateOf(sanitizedInitialPassword) }
     var confirmPassword by remember { mutableStateOf(sanitizedInitialPassword) }
-    var noTelepon by remember { mutableStateOf(initial?.noTelepon ?: "") }
-    var fotoUrl by remember { mutableStateOf(initial?.fotoUrl ?: "") }
     var showPass by remember { mutableStateOf(false) }
     var showConfirmPass by remember { mutableStateOf(false) }
 
     val users by viewModel.users.collectAsStateWithLifecycle()
     val trimmedUsername = username.trim()
-    val normEmail = remember(email) { EmailNormalizer.normalizeStrict(email) }
     val duplicateUser = remember(users, trimmedUsername, initial?.id) {
         if (trimmedUsername.isEmpty()) {
             null
@@ -756,26 +350,7 @@ private fun CashierFormDialog(
             }
         }
     }
-    val duplicateEmailUser = remember(users, normEmail, initial?.id) {
-        if (normEmail.isEmpty()) null else users.firstOrNull {
-            it.id != initial?.id && EmailNormalizer.normalizeStrict(it.email) == normEmail
-        }
-    }
     val isDuplicateUsername = duplicateUser != null
-    val isDuplicateEmail = duplicateEmailUser != null
-    val emailFormatValid = email.isBlank() || normEmail.isNotBlank()
-
-    val phoneValid = PhoneNormalizer.isValidIndonesianPhone(noTelepon)
-
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.uploadImage(uri, "kasir") { url ->
-                fotoUrl = url
-            }
-        }
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -788,31 +363,14 @@ private fun CashierFormDialog(
                 OutlinedTextField(
                     value = nama,
                     onValueChange = { nama = it },
-                    label = { Text("Nama Lengkap Karyawan") },
+                    label = { Text("Nama Lengkap Karyawan *") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("cashier_name_input")
                 )
                 OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = { Text("Email Kasir (Gmail) — Ikatan 1:1 *") },
-                    placeholder = { Text("kasir1@gmail.com") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    isError = !emailFormatValid || isDuplicateEmail,
-                    supportingText = {
-                        when {
-                            isDuplicateEmail -> Text("Email '$normEmail' sudah dipakai akun kasir lain.", color = DangerRed)
-                            !emailFormatValid -> Text("Masukkan format email yang valid.", color = DangerRed)
-                            else -> Text("1 Email hanya dapat mengikat 1 nomor HP perangkat kasir.")
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("cashier_email_input")
-                )
-                OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Username Login Karyawan") },
+                    label = { Text("Username Login Karyawan *") },
                     singleLine = true,
                     isError = isDuplicateUsername,
                     supportingText = if (isDuplicateUsername) {
@@ -846,7 +404,7 @@ private fun CashierFormDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Username '$trimmedUsername' sudah dipakai oleh ${duplicateUser?.nama ?: "akun lain"}. Silakan buat username lain.",
+                                text = "Username '$trimmedUsername' sudah dipakai oleh ${duplicateUser.nama}. Silakan buat username lain.",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = DangerRed
@@ -856,11 +414,6 @@ private fun CashierFormDialog(
                 }
                 val isNewEmployee = initial == null
                 val passwordMismatch = password != confirmPassword
-                val passwordValid = if (isNewEmployee) {
-                    password.isNotEmpty() && !passwordMismatch
-                } else {
-                    (password.isEmpty() && confirmPassword.isEmpty()) || (password.isNotEmpty() && !passwordMismatch)
-                }
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
@@ -907,26 +460,6 @@ private fun CashierFormDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth().testTag("cashier_confirm_password_input")
                 )
-                val existingBoundPhone = remember(initial) {
-                    PhoneNormalizer.normalize628(initial?.activeDevicePhone.orEmpty())
-                        .ifBlank { PhoneNormalizer.normalize628(initial?.noTelepon.orEmpty()) }
-                }
-                val phoneLockedForOtp = initial != null && existingBoundPhone.isNotBlank()
-                OutlinedTextField(
-                    value = noTelepon,
-                    onValueChange = { if (!phoneLockedForOtp) noTelepon = it },
-                    label = { Text("Nomor WhatsApp / HP (08...)") },
-                    singleLine = true,
-                    enabled = !phoneLockedForOtp,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    isError = noTelepon.isNotBlank() && !phoneValid,
-                    supportingText = if (phoneLockedForOtp) {
-                        {
-                            Text("Untuk mengganti nomor HP kasir, wajib OTP email melalui tombol 'Ganti No HP' pada kartu kasir.")
-                        }
-                    } else null,
-                    modifier = Modifier.fillMaxWidth().testTag("cashier_phone_input")
-                )
             }
         },
         confirmButton = {
@@ -939,30 +472,25 @@ private fun CashierFormDialog(
             }
             val fieldsComplete = nama.trim().isNotEmpty() &&
                 trimmedUsername.isNotEmpty() &&
-                normEmail.isNotEmpty() &&
-                !isDuplicateEmail &&
-                passwordReady &&
-                phoneValid
+                !isDuplicateUsername &&
+                passwordReady
             Button(
                 onClick = {
                     when {
                         isDuplicateUsername -> {
-                            viewModel.emitMessage("Username '$trimmedUsername' sudah dipakai oleh ${duplicateUser?.nama ?: "akun lain"}. Silakan buat username lain.")
-                        }
-                        isDuplicateEmail -> {
-                            viewModel.emitMessage("Email '$normEmail' sudah dipakai oleh ${duplicateEmailUser?.nama ?: "akun lain"}.")
+                            viewModel.emitMessage("Username '$trimmedUsername' sudah dipakai oleh ${duplicateUser.nama}. Silakan buat username lain.")
                         }
                         passwordMismatch -> {
                             viewModel.emitMessage("Kata sandi dan konfirmasi kata sandi harus sama.")
                         }
                         else -> {
-                            onSave(nama, username, password, confirmPassword, noTelepon, fotoUrl, normEmail)
+                            onSave(nama, username, password, confirmPassword)
                         }
                     }
                 },
                 enabled = fieldsComplete,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isDuplicateUsername || isDuplicateEmail) DangerRed else PrimaryBlue
+                    containerColor = if (isDuplicateUsername) DangerRed else PrimaryBlue
                 ),
                 modifier = Modifier.testTag("cashier_save_button")
             ) {

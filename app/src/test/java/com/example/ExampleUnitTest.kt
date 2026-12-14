@@ -834,7 +834,129 @@ class ExampleUnitTest {
         assertTrue(msg.contains("username", ignoreCase = true))
         assertTrue(msg.contains("sudah dipakai", ignoreCase = true) || msg.contains("username lain", ignoreCase = true))
     }
+
+    @Test
+    fun cashierAccountWorksWithoutEmailOrPhoneAndRoleLabelsResolveCorrectly() {
+        val cashier = UserAccount(
+            id = "USR-KASIR-1",
+            nama = "Andi Kasir",
+            username = "andi_kasir",
+            password = "secret",
+            role = "Kasir",
+            email = "",
+            noTelepon = "",
+            tokenKasir = "KASIR-123456",
+            statusAkun = "ACTIVE",
+            activeDevicePhone = ""
+        )
+        assertFalse(cashier.isAdmin)
+        assertFalse(cashier.isOwner)
+        assertFalse(cashier.isBlocked)
+        assertFalse(cashier.isBoundToDevice)
+
+        val roundTrip = com.example.data.local.UserEntity.fromDomain(cashier, pendingSync = true).toDomain()
+        assertEquals("", roundTrip.email)
+        assertEquals("", roundTrip.noTelepon)
+        assertEquals("", roundTrip.activeDevicePhone)
+        assertEquals("andi_kasir", roundTrip.username)
+        assertEquals("KASIR-123456", roundTrip.tokenKasir)
+
+        assertEquals("", com.example.domain.model.EmailNormalizer.normalizeStrict(""))
+        assertEquals("", PhoneNormalizer.normalize628(""))
+
+        val adminTrx = TransactionRecord(
+            idTransaksi = "TRX-A",
+            tanggal = "2026-12-14",
+            waktu = "10:00",
+            kasir = "Admin",
+            metodePesanan = "Bayar Langsung",
+            metodeBayar = "Tunai",
+            totalHarga = 20_000L,
+            bayar = 20_000L,
+            kembalian = 0L,
+            status = "Selesai",
+            detailItemJson = "[]"
+        )
+        val kasirTrx = adminTrx.copy(
+            idTransaksi = "TRX-K",
+            kasir = "Andi Kasir"
+        )
+        assertEquals("Admin", adminTrx.resolveKasirRoleLabel())
+        assertEquals("Karyawan", kasirTrx.resolveKasirRoleLabel())
+    }
+
+    @Test
+    fun classifySnackbarNotificationSeverityMapsPaymentAndStatusMessages() {
+        assertEquals(
+            com.example.domain.model.NotificationSeverity.ERROR,
+            com.example.ui.components.classifySnackbarNotificationSeverity("Nominal pembayaran kurang dari total belanja.")
+        )
+        assertEquals(
+            com.example.domain.model.NotificationSeverity.ERROR,
+            com.example.ui.components.classifySnackbarNotificationSeverity("Nominal pembayaran kurang dari sisa tagihan pesanan.")
+        )
+        assertEquals(
+            com.example.domain.model.NotificationSeverity.WARNING,
+            com.example.ui.components.classifySnackbarNotificationSeverity("Koneksi cloud offline — antrean disimpan di perangkat.")
+        )
+        assertEquals(
+            com.example.domain.model.NotificationSeverity.SUCCESS,
+            com.example.ui.components.classifySnackbarNotificationSeverity("Transaksi & pembayaran berhasil disimpan!")
+        )
+        assertEquals(
+            com.example.domain.model.NotificationSeverity.INFO,
+            com.example.ui.components.classifySnackbarNotificationSeverity("Menyinkronkan data...")
+        )
+    }
+
+    @Test
+    fun coinRuleHelperDeductsBucketsImmediatelyAndAppliesOfflineQueue() {
+        val initial = com.example.domain.model.CoinClientStatus(
+            noWa = "081234567890",
+            coinFree = 2,
+            coinReguler = 3,
+            coinCadangan = 10,
+            totalCoins = 15,
+            isUnlimited = false
+        )
+
+        // First transaction deducts 1 from coinFree immediately
+        val afterOne = com.example.domain.model.CoinRuleHelper.deductLocalCoins(initial, 1)
+        assertEquals(1, afterOne.coinFree)
+        assertEquals(3, afterOne.coinReguler)
+        assertEquals(10, afterOne.coinCadangan)
+        assertEquals(14, afterOne.usableCoins)
+
+        // Spans Free -> Reguler -> Cadangan cleanly
+        val afterSix = com.example.domain.model.CoinRuleHelper.deductLocalCoins(initial, 6)
+        assertEquals(0, afterSix.coinFree)
+        assertEquals(0, afterSix.coinReguler)
+        assertEquals(9, afterSix.coinCadangan)
+        assertEquals(1, afterSix.cadanganTerpakai)
+        assertEquals(9, afterSix.usableCoins)
+
+        // Unlimited accounts stay intact
+        val unlimited = initial.copy(isUnlimited = true)
+        assertEquals(unlimited, com.example.domain.model.CoinRuleHelper.deductLocalCoins(unlimited, 5))
+
+        // Stale totalCoins does not mask deducted bucket sum
+        val staleTotal = initial.copy(coinFree = 299, coinReguler = 0, coinCadangan = 100, totalCoins = 400)
+        assertEquals(399, staleTotal.usableCoins)
+
+        // Pending offline events deduct exact cost on top of snapshot
+        val pending = listOf(
+            com.example.domain.model.PendingCoinTransactionEvent("TRX-1", "081234567890", "TRANSAKSI"),
+            com.example.domain.model.PendingCoinTransactionEvent("TRX-2", "6281234567890", "TRANSAKSI"),
+            com.example.domain.model.PendingCoinTransactionEvent("TRX-OTHER", "089999999999", "TRANSAKSI")
+        )
+        val afterPending = com.example.domain.model.CoinRuleHelper.applyPendingOfflineDeductions(initial, pending)
+        assertEquals(0, afterPending.coinFree)
+        assertEquals(3, afterPending.coinReguler)
+        assertEquals(13, afterPending.usableCoins)
+    }
 }
+
+
 
 
 
