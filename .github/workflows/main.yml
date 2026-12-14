@@ -94,13 +94,15 @@ jobs:
 
       - name: Siapkan Release Upload Keystore (Signing)
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+          RESOLVED_KEYSTORE_B64="${KEYSTORE_BASE64:-$ANDROID_KEYSTORE_BASE64}"
+          if [ -n "$RESOLVED_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            printf '%s' "$RESOLVED_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
@@ -117,7 +119,7 @@ jobs:
             echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
             echo "SIGNING_MODE=TEMPORARY_CI" >> "$GITHUB_ENV"
-            echo "PERINGATAN: GitHub Secrets (ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) belum diisi. Menggunakan keystore sementara untuk verifikasi build."
+            echo "PERINGATAN: GitHub Secrets (KEYSTORE_BASE64/ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) belum diisi. Menggunakan keystore sementara untuk verifikasi build."
           fi
 
       - name: Build Debug APK, Release APK, & Release AAB

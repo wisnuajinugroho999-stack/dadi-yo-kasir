@@ -13,29 +13,91 @@ jobs:
       - name: Checkout Kode
         uses: actions/checkout@v4
 
-      - name: Setup Java JDK 17
+      - name: Setup Java JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
 
       - name: Setup Bundletool
         uses: amyu/setup-bundletool@v1.1 # Otomatis mengunduh bundletool versi terbaru
 
+      - name: Siapkan .env BuildConfig (Opsional dari GitHub Secrets)
+        env:
+          SECRET_API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          SECRET_API_CLIENT_KEY: ${{ secrets.API_CLIENT_KEY }}
+          SECRET_VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          SECRET_VITE_SERVER_CODE: ${{ secrets.VITE_SERVER_CODE }}
+          SECRET_VITE_APP_SIGNATURE: ${{ secrets.VITE_APP_SIGNATURE }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          lines = Path('.env.example').read_text(encoding='utf-8').splitlines()
+          updates = {}
+          api_base = os.environ.get('SECRET_API_BASE_URL', '').strip()
+          vite_base = os.environ.get('SECRET_VITE_API_BASE_URL', '').strip()
+          client_key = os.environ.get('SECRET_API_CLIENT_KEY', '').strip()
+          server_code = os.environ.get('SECRET_VITE_SERVER_CODE', '').strip()
+          app_sig = os.environ.get('SECRET_VITE_APP_SIGNATURE', '').strip()
+
+          if api_base:
+              updates['API_BASE_URL'] = api_base.rstrip('/')
+              updates['VITE_API_BASE_URL'] = api_base.rstrip('/')
+          if vite_base:
+              updates['VITE_API_BASE_URL'] = vite_base.rstrip('/')
+          if client_key:
+              updates['API_CLIENT_KEY'] = client_key
+          if server_code:
+              updates['VITE_SERVER_CODE'] = server_code
+          if app_sig:
+              updates['VITE_APP_SIGNATURE'] = app_sig
+
+          out = []
+          seen = set()
+          for line in lines:
+              stripped = line.strip()
+              if stripped and not stripped.startswith('#') and '=' in line:
+                  k = line.split('=', 1)[0].strip()
+                  if k in updates:
+                      out.append(f"{k}={updates[k]}")
+                      seen.add(k)
+                      continue
+              out.append(line)
+          for k, v in updates.items():
+              if k not in seen:
+                  out.append(f"{k}={v}")
+
+          Path('.env').write_text('\n'.join(out) + '\n', encoding='utf-8')
+          PY
+
       - name: Siapkan Release Upload Keystore (Signing)
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+          RESOLVED_KEYSTORE_B64="${KEYSTORE_BASE64:-$ANDROID_KEYSTORE_BASE64}"
+          if [ -n "$RESOLVED_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            printf '%s' "$RESOLVED_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE=PRODUCTION_SECRET" >> "$GITHUB_ENV"
-            echo "Menggunakan Upload Keystore resmi dari GitHub Secrets (alias: upload)."
+            echo "Menggunakan Upload Keystore produksi dari GitHub Secrets (alias: upload)."
           else
             TEMP_PASS="kasirku-ci-temp-2026"
             rm -f "$KEYSTORE_FILE"
@@ -46,22 +108,16 @@ jobs:
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE=TEMPORARY_CI" >> "$GITHUB_ENV"
-            echo "PERINGATAN: GitHub Secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) belum diisi. Menggunakan keystore sementara untuk verifikasi build."
+            echo "PERINGATAN: GitHub Secrets belum diisi, menggunakan keystore sementara untuk validasi build AAB."
           fi
 
       - name: Beri Izin Eksekusi Gradle
         run: chmod +x gradlew
 
       - name: Build File AAB (Release)
-        run: ./gradlew bundleRelease
+        run: ./gradlew bundleRelease --no-daemon --no-configuration-cache --no-problems-report --stacktrace
 
       - name: Validasi AAB dengan Bundletool
-        run: bundletool validate --bundle=app/build/outputs/bundle/release/app-release.aab
-
-      - name: Upload Artifact AAB
-        if: env.SIGNING_MODE == 'PRODUCTION_SECRET'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-release-aab
-          path: app/build/outputs/bundle/release/app-release.aab
+        run: |
+          bundletool validate --bundle=app/build/outputs/bundle/release/app-release.aab
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | head -n 15
