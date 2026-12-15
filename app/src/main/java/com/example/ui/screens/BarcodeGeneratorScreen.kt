@@ -357,18 +357,13 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
                             if (exportList.isEmpty()) {
                                 viewModel.emitMessage("Tidak ada produk untuk di-export.")
                             } else {
-                                viewModel.runExportWithCoinCharge(
-                                    refCode = "PDF-BARCODE-${System.currentTimeMillis()}",
-                                    exportLabel = "Ekspor Barcode/QR PDF"
-                                ) {
-                                    val pdf = PdfExporter.exportBarcodeLabelsPdf(context, exportList, isQrCode)
-                                    PdfExporter.shareOrOpenFile(
-                                        context,
-                                        pdf,
-                                        "application/pdf",
-                                        "Export Label Barcode/QR PDF"
-                                    )
-                                }
+                                val pdf = PdfExporter.exportBarcodeLabelsPdf(context, exportList, isQrCode)
+                                PdfExporter.shareOrOpenFile(
+                                    context,
+                                    pdf,
+                                    "application/pdf",
+                                    "Export Label Barcode/QR PDF"
+                                )
                             }
                         },
                         modifier = Modifier.weight(1f).height(46.dp).testTag("barcode_export_pdf"),
@@ -384,22 +379,17 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
                             if (exportList.isEmpty()) {
                                 viewModel.emitMessage("Tidak ada produk untuk di-export.")
                             } else {
-                                viewModel.runExportWithCoinCharge(
-                                    refCode = "XLSX-BARCODE-${System.currentTimeMillis()}",
-                                    exportLabel = "Ekspor Barcode Excel"
-                                ) {
-                                    val xlsx = ExcelManager.exportBarcodeCatalogXlsx(
-                                        context,
-                                        exportList,
-                                        if (isQrCode) "QR" else "Barcode"
-                                    )
-                                    PdfExporter.shareOrOpenFile(
-                                        context,
-                                        xlsx,
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "Export Label Produk Excel"
-                                    )
-                                }
+                                val xlsx = ExcelManager.exportBarcodeCatalogXlsx(
+                                    context,
+                                    exportList,
+                                    if (isQrCode) "QR" else "Barcode"
+                                )
+                                PdfExporter.shareOrOpenFile(
+                                    context,
+                                    xlsx,
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "Export Label Produk Excel"
+                                )
                             }
                         },
                         modifier = Modifier.weight(1f).height(46.dp).testTag("barcode_export_excel"),

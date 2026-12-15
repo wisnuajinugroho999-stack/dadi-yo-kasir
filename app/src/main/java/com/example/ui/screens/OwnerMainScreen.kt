@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
@@ -77,18 +76,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.domain.model.CoinPackage
 import com.example.domain.model.DashboardQuickMenu
-import com.example.domain.model.isPromoBannerEligible
-import com.example.ui.components.CoinLetterBadge
-import com.example.ui.components.CoinPromoPosterDialog
-import com.example.ui.components.HeaderCoinSummaryChip
-import com.example.ui.components.HeaderNotificationPopupDialog
-import com.example.ui.components.HeaderNotificationStrip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
+import com.example.ui.components.RollAuthAndOtpDialog
+import com.example.ui.components.RollInsufficientBalanceDialog
+import com.example.ui.components.RollMaintenanceHeaderBadge
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.ThemeSelectorDialog
+import com.example.ui.components.TopBarRollBalanceChip
 import com.example.ui.components.TopNotificationSnackbarHost
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.WelcomeTopPopupBanner
@@ -114,7 +110,6 @@ enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
     MANAJEMEN_KASIR("Daftar Karyawan", true),
     LAPORAN("Laporan", true),
     TAMBAHAN("Tambahan", true),
-    PUSAT_COIN("Pusat Coin", true),
     ATUR_AKSES_CEPAT("Atur Akses Cepat", true),
     PENGATURAN("Pengaturan", true),
     CHECKOUT("Pembayaran", false)
@@ -136,21 +131,22 @@ fun OwnerMainScreen(
     val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
     val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
-    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
-    val shouldAutoOpenPusatCoin by viewModel.shouldAutoOpenPusatCoin.collectAsStateWithLifecycle()
     val welcomeTopPopup by viewModel.welcomeTopPopup.collectAsStateWithLifecycle()
-    val lowCoinTopBannerNotification by viewModel.lowCoinTopBannerNotification.collectAsStateWithLifecycle()
-    val lowCoinPopupNotification by viewModel.lowCoinPopupNotification.collectAsStateWithLifecycle()
-    val coinBindingNotification by viewModel.coinBindingNotification.collectAsStateWithLifecycle()
-    val coinBindingPopupNotification by viewModel.coinBindingPopupNotification.collectAsStateWithLifecycle()
     val isDarkTheme by viewModel.isDarkTheme.collectAsStateWithLifecycle()
+    val rollState by viewModel.rollState.collectAsStateWithLifecycle()
+    val showRollAuthModal by viewModel.showRollAuthModal.collectAsStateWithLifecycle()
+    val rollAuthOtpPending by viewModel.rollAuthOtpPending.collectAsStateWithLifecycle()
+    val rollSandboxOtpHint by viewModel.rollSandboxOtpHint.collectAsStateWithLifecycle()
+    val rollAuthError by viewModel.rollAuthError.collectAsStateWithLifecycle()
+    val rollAuthLoading by viewModel.rollAuthLoading.collectAsStateWithLifecycle()
+    val showRollInsufficientModal by viewModel.showRollInsufficientModal.collectAsStateWithLifecycle()
+    val rollInsufficientMessage by viewModel.rollInsufficientMessage.collectAsStateWithLifecycle()
+    val rollSyncLoading by viewModel.rollSyncLoading.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentPage by remember { mutableStateOf(OwnerPage.DASHBOARD) }
-    var activePromoDialogPackage by remember { mutableStateOf<CoinPackage?>(null) }
-    var sessionShownPromoIds by remember { mutableStateOf(emptySet<String>()) }
     var showThemeSelectorDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
@@ -161,36 +157,6 @@ fun OwnerMainScreen(
                     message = message,
                     duration = SnackbarDuration.Long
                 )
-            }
-        }
-    }
-
-    LaunchedEffect(shouldAutoOpenPusatCoin) {
-        if (shouldAutoOpenPusatCoin) {
-            currentPage = OwnerPage.PUSAT_COIN
-            viewModel.consumeAutoOpenPusatCoin()
-        }
-    }
-
-    LaunchedEffect(coinState.packages, profileSetupCompleted, lowCoinPopupNotification, coinBindingPopupNotification, currentPage) {
-        if (!profileSetupCompleted || lowCoinPopupNotification != null || coinBindingPopupNotification != null || activePromoDialogPackage != null) {
-            return@LaunchedEffect
-        }
-        if (currentPage == OwnerPage.PUSAT_COIN || currentPage == OwnerPage.CHECKOUT) {
-            return@LaunchedEffect
-        }
-        val now = System.currentTimeMillis()
-        val eligible = coinState.packages.filter { isPromoBannerEligible(it) }
-        for (pkg in eligible) {
-            if (pkg.id in sessionShownPromoIds) continue
-            val intervalMs = pkg.promoIntervalMinutes.coerceAtLeast(0) * 60_000L
-            val lastShown = viewModel.getPromoLastShownMs(pkg.id)
-            val shouldShow = if (intervalMs <= 0L) true else (lastShown <= 0L || (now - lastShown) >= intervalMs)
-            if (shouldShow) {
-                sessionShownPromoIds = sessionShownPromoIds + pkg.id
-                viewModel.markPromoShownNow(pkg.id)
-                activePromoDialogPackage = pkg
-                break
             }
         }
     }
@@ -278,7 +244,6 @@ fun OwnerMainScreen(
                     Triple(OwnerPage.MANAJEMEN_KASIR, Icons.Default.Group, "drawer_manajemen_kasir"),
                     Triple(OwnerPage.LAPORAN, Icons.Default.Assessment, "drawer_laporan"),
                     Triple(OwnerPage.TAMBAHAN, Icons.Default.Apps, "drawer_tambahan"),
-                    Triple(OwnerPage.PUSAT_COIN, Icons.Default.MonetizationOn, "drawer_pusat_coin"),
                     Triple(OwnerPage.ATUR_AKSES_CEPAT, Icons.Default.DashboardCustomize, "drawer_atur_akses_cepat"),
                     Triple(OwnerPage.PENGATURAN, Icons.Default.Settings, "drawer_pengaturan")
                 )
@@ -306,13 +271,7 @@ fun OwnerMainScreen(
                             currentPage = page
                             scope.launch { drawerState.close() }
                         },
-                        icon = {
-                            if (page == OwnerPage.PUSAT_COIN) {
-                                CoinLetterBadge(sizeDp = 22)
-                            } else {
-                                Icon(icon, contentDescription = null)
-                            }
-                        },
+                        icon = { Icon(icon, contentDescription = null) },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = PrimaryBlueContainer,
                             selectedIconColor = PrimaryBlue,
@@ -417,17 +376,19 @@ fun OwnerMainScreen(
                             )
                         }
 
-                        HeaderCoinSummaryChip(
-                            coinState = coinState,
-                            onClick = { currentPage = OwnerPage.PUSAT_COIN },
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-
                         Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = 4.dp)
                         ) {
+                            TopBarRollBalanceChip(
+                                rollState = rollState,
+                                isSyncing = rollSyncLoading,
+                                onSyncClick = { viewModel.syncRollBalance(force = true) },
+                                onOpenAuthModal = { otpStep -> viewModel.openRollAuthModal(otpStep) },
+                                onLogoutRoll = { viewModel.logoutRollServer() },
+                                onNotify = { msg -> viewModel.emitMessage(msg) }
+                            )
                             SyncStatusPill(
                                 syncStatus = syncStatus,
                                 pendingCount = pendingSyncCount,
@@ -436,7 +397,7 @@ fun OwnerMainScreen(
                                     if (session.isCloudDatabase) {
                                         viewModel.syncDatabase()
                                     } else {
-                                        currentPage = OwnerPage.PUSAT_COIN
+                                        currentPage = OwnerPage.PENGATURAN
                                     }
                                 }
                             )
@@ -451,32 +412,13 @@ fun OwnerMainScreen(
                     .padding(top = innerPadding.calculateTopPadding())
             ) {
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.65f))
-                HeaderNotificationStrip(
-                    notification = coinBindingNotification,
-                    onActionClick = { targetAction ->
-                        when (targetAction) {
-                            "PENGATURAN" -> currentPage = OwnerPage.PENGATURAN
-                            "PUSAT_COIN", "SETUP_CLOUD" -> currentPage = OwnerPage.PUSAT_COIN
-                        }
-                    },
-                    onDismiss = { viewModel.dismissCoinBindingNotification() }
-                )
-                HeaderNotificationStrip(
-                    notification = lowCoinTopBannerNotification,
-                    onActionClick = { targetAction ->
-                        when (targetAction) {
-                            "PENGATURAN" -> currentPage = OwnerPage.PENGATURAN
-                            "PUSAT_COIN", "SETUP_CLOUD" -> currentPage = OwnerPage.PUSAT_COIN
-                        }
-                    },
-                    onDismiss = { viewModel.dismissLowCoinTopBanner() }
-                )
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
                     isLocalLimitedMode = session.isLocalLimitedMode,
                     localDailyUsed = localDailyUsed
                 )
+                RollMaintenanceHeaderBadge(rollState = rollState)
                 AnimatedContent(
                     targetState = currentPage,
                     transitionSpec = {
@@ -545,12 +487,8 @@ fun OwnerMainScreen(
                                         tambahanNavNonce++
                                         currentPage = OwnerPage.TAMBAHAN
                                     }
-                                    DashboardQuickMenu.PUSAT_COIN -> {
-                                        currentPage = OwnerPage.PUSAT_COIN
-                                    }
                                 }
-                            },
-                            onOpenPusatCoin = { currentPage = OwnerPage.PUSAT_COIN }
+                            }
                         )
                         OwnerPage.POS -> PosScreen(
                             viewModel = viewModel,
@@ -580,7 +518,6 @@ fun OwnerMainScreen(
                             requestedSubPage = tambahanInitialSubPage,
                             navigationNonce = tambahanNavNonce
                         )
-                        OwnerPage.PUSAT_COIN -> PusatCoinScreen(viewModel = viewModel)
                         OwnerPage.ATUR_AKSES_CEPAT -> AturAksesCepatScreen(viewModel = viewModel)
                         OwnerPage.PENGATURAN -> SettingsScreen(
                             viewModel = viewModel,
@@ -611,48 +548,6 @@ fun OwnerMainScreen(
         }
     } // end root Box
 
-    if (profileSetupCompleted) {
-        coinBindingPopupNotification?.let { bindingNotif ->
-            HeaderNotificationPopupDialog(
-                notification = bindingNotif,
-                onActionClick = { target ->
-                    when (target) {
-                        "PENGATURAN" -> currentPage = OwnerPage.PENGATURAN
-                        "PUSAT_COIN", "SETUP_CLOUD" -> currentPage = OwnerPage.PUSAT_COIN
-                    }
-                },
-                onDismiss = { viewModel.dismissCoinBindingPopupNotification() }
-            )
-        }
-        if (coinBindingPopupNotification == null) {
-            lowCoinPopupNotification?.let { popupNotif ->
-                HeaderNotificationPopupDialog(
-                    notification = popupNotif,
-                    onActionClick = { target ->
-                        when (target) {
-                            "PENGATURAN" -> currentPage = OwnerPage.PENGATURAN
-                            "PUSAT_COIN", "SETUP_CLOUD" -> currentPage = OwnerPage.PUSAT_COIN
-                        }
-                    },
-                    onDismiss = { viewModel.dismissLowCoinPopupNotification() }
-                )
-            }
-        }
-        if (coinBindingPopupNotification == null && lowCoinPopupNotification == null) {
-            activePromoDialogPackage?.let { promoPkg ->
-                CoinPromoPosterDialog(
-                    pkg = promoPkg,
-                    onClaimPromo = { pkg ->
-                        viewModel.selectPromoPackage(pkg.id)
-                        activePromoDialogPackage = null
-                        currentPage = OwnerPage.PUSAT_COIN
-                    },
-                    onDismiss = { activePromoDialogPackage = null }
-                )
-            }
-        }
-    }
-
     if (!profileSetupCompleted && currentUser != null) {
         ProfileCompletionPopupDialog(
             initialOwnerName = savedOwnerProfile.first.ifBlank {
@@ -676,6 +571,40 @@ fun OwnerMainScreen(
             isDarkTheme = isDarkTheme,
             onSelectTheme = { viewModel.setDarkTheme(it) },
             onDismiss = { showThemeSelectorDialog = false }
+        )
+    }
+
+    if (showRollAuthModal) {
+        RollAuthAndOtpDialog(
+            isOtpStep = rollAuthOtpPending,
+            sandboxOtpHint = rollSandboxOtpHint,
+            errorMessage = rollAuthError,
+            isLoading = rollAuthLoading,
+            storeNameHint = rollState.storeName,
+            storeCodeHint = rollState.storeCode,
+            onLogin = { email, password, cashierCode ->
+                viewModel.loginRollServer(email, password, cashierCode)
+            },
+            onRegister = { storeName, whatsapp, email, password ->
+                viewModel.registerRollStore(storeName, whatsapp, email, password)
+            },
+            onVerifyOtp = { otpCode ->
+                viewModel.verifyRollOtp(otpCode)
+            },
+            onDismiss = { viewModel.dismissRollAuthModal() }
+        )
+    }
+
+    if (showRollInsufficientModal) {
+        RollInsufficientBalanceDialog(
+            rollState = rollState,
+            message = rollInsufficientMessage,
+            isSyncing = rollSyncLoading,
+            onRecheckBalance = {
+                viewModel.syncRollBalance(force = true, fromInsufficientDialog = true)
+            },
+            onNotify = { msg -> viewModel.emitMessage(msg) },
+            onDismiss = { viewModel.dismissRollInsufficientModal() }
         )
     }
 }

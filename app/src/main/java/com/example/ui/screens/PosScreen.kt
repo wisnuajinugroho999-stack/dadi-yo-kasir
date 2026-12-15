@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CartItem
-import com.example.domain.model.CoinRuleHelper
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
 import com.example.domain.model.ScannerMode
@@ -117,7 +115,6 @@ fun PosScreen(
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val scannerSettings by viewModel.scannerSettings.collectAsStateWithLifecycle()
     val customItemsHistory by viewModel.customItemsHistory.collectAsStateWithLifecycle()
-    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var posEntryMode by remember { mutableStateOf(PosEntryMode.NORMAL) }
@@ -133,8 +130,6 @@ fun PosScreen(
         discounts.filter { it.active }.associateBy { it.productId }
     }
 
-    val isCadanganDepleted = CoinRuleHelper.isCadanganDepleted(coinState.statusSnapshot?.client)
-    val isPurchaseBlocked = isCadanganDepleted
     val totalItems = remember(cart) { cart.sumOf { it.qty } }
     val totalPrice = remember(cart) { cart.sumOf { it.subtotal } }
     val totalDiscountSaved = remember(cart) { cart.sumOf { it.diskonSubtotal } }
@@ -391,7 +386,6 @@ fun PosScreen(
                     onSearchQueryChange = { searchQuery = it },
                     selectedCategory = selectedCategory,
                     onCategorySelected = { selectedCategory = it },
-                    isCadanganDepleted = isCadanganDepleted,
                     onAddProduct = { viewModel.addToCart(it) },
                     onIncrementCart = { viewModel.incrementCartItem(it) },
                     onDecrementCart = { viewModel.decrementCartItem(it) },
@@ -401,7 +395,6 @@ fun PosScreen(
                 CustomPosModePanel(
                     history = customItemsHistory,
                     cart = cart,
-                    isCadanganDepleted = isCadanganDepleted,
                     onAddCustom = { name, price, qty, unit ->
                         viewModel.addCustomProductToCart(name, price, qty, unit)
                     },
@@ -473,25 +466,24 @@ fun PosScreen(
                     ) {
                         OutlinedButton(
                             onClick = { showSplitItemDialog = true },
-                            enabled = !isPurchaseBlocked,
                             modifier = Modifier
                                 .weight(0.85f)
                                 .height(46.dp)
                                 .testTag("pos_split_pay_button"),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, if (isPurchaseBlocked) SlateBorder else PrimaryBlue),
+                            border = BorderStroke(1.2.dp, PrimaryBlue),
                             contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Icon(
                                 Icons.Default.Group,
                                 contentDescription = "Bayar Terpisah",
-                                tint = if (isPurchaseBlocked) SlateTextMuted else PrimaryBlue,
+                                tint = PrimaryBlue,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 "Terpisah",
-                                color = if (isPurchaseBlocked) SlateTextMuted else PrimaryBlue,
+                                color = PrimaryBlue,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -500,7 +492,7 @@ fun PosScreen(
                         }
                         Button(
                             onClick = onNavigateToCheckout,
-                            enabled = totalItems > 0 && !isPurchaseBlocked,
+                            enabled = totalItems > 0,
                             modifier = Modifier
                                 .weight(1.45f)
                                 .height(54.dp)
@@ -592,7 +584,6 @@ private fun NormalPosCatalogPanel(
     onSearchQueryChange: (String) -> Unit,
     selectedCategory: String,
     onCategorySelected: (String) -> Unit,
-    isCadanganDepleted: Boolean,
     onAddProduct: (Product) -> Unit,
     onIncrementCart: (String) -> Unit,
     onDecrementCart: (String) -> Unit,
@@ -621,33 +612,6 @@ private fun NormalPosCatalogPanel(
             .fillMaxSize()
             .testTag("pos_normal_catalog_panel")
     ) {
-        if (isCadanganDepleted) {
-            item {
-                Surface(
-                    color = DangerRedContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.2.dp, DangerRed.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pos_cadangan_depleted_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = DangerRed)
-                        Text(
-                            text = "Koin Cadangan Anda sudah habis (0). Isi koin atau beli Paket Unlimited di Pusat Coin agar dapat melanjutkan transaksi.",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DangerRed
-                        )
-                    }
-                }
-            }
-        }
-
         item {
             OutlinedTextField(
                 value = searchQuery,
@@ -750,7 +714,7 @@ private fun NormalPosCatalogPanel(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = !outOfStock && !isCadanganDepleted) {
+                                    .clickable(enabled = !outOfStock) {
                                         onAddProduct(prod)
                                     }
                                     .padding(10.dp),
@@ -850,7 +814,6 @@ private fun NormalPosCatalogPanel(
                                         )
                                         IconButton(
                                             onClick = { onIncrementCart(prod.id) },
-                                            enabled = !isCadanganDepleted,
                                             modifier = Modifier
                                                 .size(40.dp)
                                                 .testTag("pos_catalog_inc_${prod.id}")
@@ -861,7 +824,7 @@ private fun NormalPosCatalogPanel(
                                 } else {
                                     Button(
                                         onClick = { onAddProduct(prod) },
-                                        enabled = !outOfStock && !isCadanganDepleted,
+                                        enabled = !outOfStock,
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                                         contentPadding = PaddingValues(horizontal = 8.dp),
@@ -908,7 +871,7 @@ private fun NormalPosCatalogPanel(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !outOfStock && !isCadanganDepleted) {
+                            .clickable(enabled = !outOfStock) {
                                 onAddProduct(prod)
                             }
                             .padding(12.dp),
@@ -1004,7 +967,6 @@ private fun NormalPosCatalogPanel(
                                 )
                                 IconButton(
                                     onClick = { onIncrementCart(prod.id) },
-                                    enabled = !isCadanganDepleted,
                                     modifier = Modifier
                                         .size(42.dp)
                                         .testTag("pos_catalog_inc_${prod.id}")
@@ -1015,7 +977,7 @@ private fun NormalPosCatalogPanel(
                         } else {
                             Button(
                                 onClick = { onAddProduct(prod) },
-                                enabled = !outOfStock && !isCadanganDepleted,
+                                enabled = !outOfStock,
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                                 contentPadding = PaddingValues(horizontal = 10.dp),
@@ -1039,7 +1001,6 @@ private fun NormalPosCatalogPanel(
 private fun CustomPosModePanel(
     history: List<com.example.domain.model.CustomItemHistory>,
     cart: List<CartItem>,
-    isCadanganDepleted: Boolean,
     onAddCustom: (name: String, price: Long, qty: Int, unit: String) -> Unit,
     onIncrementCart: (String) -> Unit,
     onDecrementCart: (String) -> Unit,
@@ -1068,33 +1029,6 @@ private fun CustomPosModePanel(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        if (isCadanganDepleted) {
-            item {
-                Surface(
-                    color = DangerRedContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.2.dp, DangerRed.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pos_cadangan_depleted_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = DangerRed)
-                        Text(
-                            text = "Koin Cadangan Anda sudah habis (0). Isi koin atau beli Paket Unlimited di Pusat Coin agar dapat melanjutkan transaksi.",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DangerRed
-                        )
-                    }
-                }
-            }
-        }
-
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),

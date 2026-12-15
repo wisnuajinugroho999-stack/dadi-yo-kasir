@@ -25,14 +25,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.theme.OnBrandWhite
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.SlateBorder
@@ -62,7 +60,6 @@ fun ReportExcelActionBar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val tagKey = reportType.name.lowercase()
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -111,21 +108,15 @@ fun ReportExcelActionBar(
 
             Button(
                 onClick = {
-                    viewModel.runExportWithCoinCharge(
-                        refCode = "XLSX-${reportType.name}-${System.currentTimeMillis()}",
-                        exportLabel = "Ekspor XLSX ${reportType.title}"
-                    ) {
-                        val rows = onBuildExportRows()
-                        val file = ExcelManager.exportReportRowsXlsx(context, reportType, rows)
-                        PdfExporter.shareOrOpenFile(
-                            context = context,
-                            file = file,
-                            mimeType = XLSX_MIME,
-                            title = "Ekspor ${reportType.title} (.xlsx)"
-                        )
-                    }
+                    val rows = onBuildExportRows()
+                    val file = ExcelManager.exportReportRowsXlsx(context, reportType, rows)
+                    PdfExporter.shareOrOpenFile(
+                        context = context,
+                        file = file,
+                        mimeType = XLSX_MIME,
+                        title = "Ekspor ${reportType.title} (.xlsx)"
+                    )
                 },
-                enabled = !coinState.isCoinActionBusy,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = OnBrandWhite),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
@@ -137,7 +128,7 @@ fun ReportExcelActionBar(
                 Icon(Icons.Default.TableView, contentDescription = "Ekspor Excel XLSX", modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (coinState.isCoinActionBusy) "Proses..." else "Ekspor XLSX",
+                    text = "Ekspor XLSX",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -152,21 +143,15 @@ fun ReportExcelActionBar(
         ) {
             OutlinedButton(
                 onClick = {
-                    viewModel.runExportWithCoinCharge(
-                        refCode = "CSV-${reportType.name}-${System.currentTimeMillis()}",
-                        exportLabel = "Ekspor CSV ${reportType.title}"
-                    ) {
-                        val rows = onBuildExportRows()
-                        val file = ExcelManager.exportReportRowsCsv(context, reportType, rows)
-                        PdfExporter.shareOrOpenFile(
-                            context = context,
-                            file = file,
-                            mimeType = CSV_MIME,
-                            title = "Ekspor ${reportType.title} (.csv)"
-                        )
-                    }
+                    val rows = onBuildExportRows()
+                    val file = ExcelManager.exportReportRowsCsv(context, reportType, rows)
+                    PdfExporter.shareOrOpenFile(
+                        context = context,
+                        file = file,
+                        mimeType = CSV_MIME,
+                        title = "Ekspor ${reportType.title} (.csv)"
+                    )
                 },
-                enabled = !coinState.isCoinActionBusy,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f)),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),

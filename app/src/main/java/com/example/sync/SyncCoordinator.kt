@@ -14,6 +14,7 @@ import com.example.data.local.KasirDatabase
 import com.example.data.local.SessionPreferences
 import com.example.data.remote.KasirRepository
 import com.example.data.remote.PrivateApiClient
+import com.example.data.remote.PrivateApiException
 import com.example.util.Formatters
 import com.example.util.NetworkConnectivityMonitor
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +67,9 @@ object SyncCoordinator {
 
     @Volatile
     private var hasQueuedFollowUpSync: Boolean = false
+
+    @Volatile
+    private var rateLimitUntilMs: Long = 0L
 
     private val _syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
     val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
@@ -120,6 +124,9 @@ object SyncCoordinator {
             ensurePeriodicBackgroundSync(appContext)
             ensureDailyKeepAlivePing(appContext)
             val now = System.currentTimeMillis()
+            if (now < rateLimitUntilMs) {
+                return@launch
+            }
             if (!force && (now - lastForegroundSyncMs) < FOREGROUND_DEBOUNCE_MS) {
                 return@launch
             }
@@ -141,6 +148,10 @@ object SyncCoordinator {
                 cancelAllCloudWork(appContext)
                 return@launch
             }
+            if (System.currentTimeMillis() < rateLimitUntilMs) {
+                scheduleBackgroundSyncWorker(appContext, replace = false)
+                return@launch
+            }
             if (syncLock.isLocked) {
                 hasQueuedFollowUpSync = true
                 return@launch
@@ -158,7 +169,7 @@ object SyncCoordinator {
                 return@launch
             }
             val isOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
-            if (!isOnline) {
+            if (!isOnline || System.currentTimeMillis() < rateLimitUntilMs) {
                 scheduleBackgroundSyncWorker(appContext, replace = false)
                 return@launch
             }
@@ -321,6 +332,10 @@ object SyncCoordinator {
                 if (!NetworkConnectivityMonitor.isNetworkAvailable(appContext)) {
                     continue
                 }
+                val cooldownRemaining = rateLimitUntilMs - System.currentTimeMillis()
+                if (cooldownRemaining > 0L) {
+                    delay(cooldownRemaining.coerceAtMost(300_000L))
+                }
                 val result = runSyncInternal(appContext)
                 if (result.isSuccess) {
                     val dao = KasirDatabase.getInstance(appContext).kasirDao()
@@ -395,6 +410,21 @@ object SyncCoordinator {
                 sessionPrefs = sessionPrefs
             )
 
+            if (!forceFullReconcile) {
+                val remainingMs = rateLimitUntilMs - System.currentTimeMillis()
+                if (remainingMs > 0L) {
+                    val waitSec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+                    return@withLock Result.failure(
+                        PrivateApiException(
+                            statusCode = 429,
+                            message = "Batas permintaan server aktif. Tunggu $waitSec detik sebelum sinkronisasi ulang.",
+                            errorCode = "RATE_LIMITED",
+                            retryAfterSeconds = waitSec
+                        )
+                    )
+                }
+            }
+
             var totalSyncedChanges = 0
             var lastResult: Result<Int> = Result.success(0)
             do {
@@ -405,6 +435,7 @@ object SyncCoordinator {
                 val res = repo.syncBidirectionalDetailed(forceFullReconcile = forceFullReconcile)
                 lastResult = res.map { it.syncedChanges }
                 res.onSuccess { bridgeRes ->
+                    rateLimitUntilMs = 0L
                     totalSyncedChanges += bridgeRes.syncedChanges
                     _unavailableOptionalTables.value = bridgeRes.missingOptionalTables
                 }.onFailure { err ->
@@ -414,6 +445,10 @@ object SyncCoordinator {
                         cancelAllCloudWork(appContext)
                         return@onFailure
                     }
+                    if (err is PrivateApiException && err.statusCode == 429) {
+                        val cooldownSec = err.retryAfterSeconds.coerceIn(15L, 300L)
+                        rateLimitUntilMs = System.currentTimeMillis() + (cooldownSec * 1000L)
+                    }
                     val pending = repo.pendingSyncCountFlow.first()
                     recordSyncFailure(appContext, sessionPrefs, pending, err)
                     scheduleBackgroundSyncWorker(appContext, replace = false)
@@ -422,16 +457,7 @@ object SyncCoordinator {
             } while (hasQueuedFollowUpSync && lastResult.isSuccess)
 
             if (lastResult.isSuccess) {
-                val (flushedCoins, _) = runCatching {
-                    ResilientCloudSyncLayer.flushPendingCoinEvents(
-                        sessionPrefs = sessionPrefs,
-                        coinClient = com.example.data.remote.CoinServerClient(
-                            emailProvider = { sessionPrefs.getCoinUserEmail() },
-                            configProvider = { com.example.domain.model.CoinServerConfig() }
-                        )
-                    )
-                }.getOrDefault(0 to null)
-                recordSyncSuccess(appContext, sessionPrefs, totalSyncedChanges + flushedCoins)
+                recordSyncSuccess(appContext, sessionPrefs, totalSyncedChanges)
                 if (repo.hasRetryablePendingLocalChanges(_unavailableOptionalTables.value)) {
                     scheduleBackgroundSyncWorker(appContext, replace = false)
                     startContinuousRetryLoop(appContext)
@@ -439,7 +465,7 @@ object SyncCoordinator {
                     autoRetryJob?.cancel()
                     runCatching { WorkManager.getInstance(appContext).cancelUniqueWork(WORK_UNIQUE_NAME) }
                 }
-                Result.success(totalSyncedChanges + flushedCoins)
+                Result.success(totalSyncedChanges)
             } else {
                 lastResult
             }

@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Loyalty
-import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
@@ -286,5 +285,4 @@ internal fun iconForQuickMenu(menu: DashboardQuickMenu): ImageVector = when (men
     DashboardQuickMenu.LAYANAN -> Icons.Default.RoomService
     DashboardQuickMenu.RETUR_PENJUALAN -> Icons.Default.AssignmentReturn
     DashboardQuickMenu.LOYALTY_VOUCHER -> Icons.Default.Loyalty
-    DashboardQuickMenu.PUSAT_COIN -> Icons.Default.MonetizationOn
 }

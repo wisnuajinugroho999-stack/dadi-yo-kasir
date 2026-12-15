@@ -136,7 +136,6 @@ fun SettingsScreen(
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCropTarget by remember { mutableStateOf("") } // "owner" or "logo"
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
-    val coinBindingNotification by viewModel.coinBindingNotification.collectAsStateWithLifecycle()
     var pendingPhoneChangeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingPhoneOtpInput by remember { mutableStateOf("") }
     var pendingPhoneOtpStatus by remember { mutableStateOf<String?>(null) }
@@ -384,7 +383,6 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
                 val activePhoneAlert = storePhoneInlineError
-                    ?: coinBindingNotification?.message
                 if (!activePhoneAlert.isNullOrBlank()) {
                     Surface(
                         color = DangerRedContainer,

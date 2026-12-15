@@ -2,7 +2,6 @@ package com.example.data.remote
 
 import com.example.BuildConfig
 import com.example.domain.model.CashierDeviceRecord
-import com.example.domain.model.CoinServerConfig
 import com.example.domain.model.DeviceAuditLogRecord
 import com.example.domain.model.DeviceTransferRequestRecord
 import com.example.domain.model.EmailNormalizer
@@ -27,7 +26,6 @@ data class AuthApiResult(
     val token: String = "",
     val user: UserAccount,
     val storeSettings: StoreSettings? = null,
-    val coinPhone: String = "",
     val message: String = "",
     val requiresVerification: Boolean = false,
     val isVerified: Boolean = true,
@@ -45,13 +43,24 @@ class PrivateApiException(
     val statusCode: Int,
     override val message: String,
     val body: String = "",
-    val errorCode: String = ""
+    val errorCode: String = "",
+    val retryAfterSeconds: Long = 0L
 ) : IOException(message)
+
+internal data class SyncPageResult(
+    val rows: List<JSONObject>,
+    val hasMore: Boolean = false,
+    val nextOffset: Int? = null,
+    val nextCursor: String? = null
+)
 
 object PrivateApiClient {
 
     const val DEFAULT_API_BASE_URL = "https://mahika.mitraweb.it/kasirku"
     const val STORAGE_BUCKET_IMAGES = "kasir-images"
+    const val DEFAULT_SYNC_PAGE_SIZE = 200
+    const val MAX_SYNC_PAGES = 100
+    private const val PAGE_PACING_DELAY_MS = 60L
 
     @Volatile
     var deviceBindingHeadersProvider: (() -> Triple<String, String, String>)? = null
@@ -178,6 +187,11 @@ object PrivateApiClient {
                 409 -> "Data sudah terdaftar di server (konflik duplikat)."
                 410 -> "Akun dan seluruh data Anda telah dihapus otomatis karena tidak ada aktivitas selama 1 tahun (365 hari). Silakan daftar akun baru."
                 422 -> "Data yang dikirim tidak valid. Periksa kembali isian Anda."
+                429 -> if (err.retryAfterSeconds > 0L) {
+                    "Terlalu banyak permintaan ke server. Silakan tunggu ${err.retryAfterSeconds} detik lalu coba lagi."
+                } else {
+                    "Terlalu banyak permintaan ke server dalam waktu singkat. Silakan tunggu beberapa detik lalu coba lagi."
+                }
                 in 500..599 -> "Server hosting mahika.mitraweb.it sedang mengalami gangguan (${err.statusCode})."
                 else -> err.message
             }
@@ -208,6 +222,15 @@ object PrivateApiClient {
         return runCatching { JSONObject(clean).optString("code").trim() }.getOrDefault("")
     }
 
+    private fun parseRetryAfterFromBody(body: String): Long {
+        val clean = body.trim()
+        if (!clean.startsWith("{")) return 0L
+        return runCatching {
+            val obj = JSONObject(clean)
+            obj.optLong("retry_after_sec", obj.optLong("retry_after", 0L)).coerceAtLeast(0L)
+        }.getOrDefault(0L)
+    }
+
     fun sanitizeClientKey(raw: String?): String {
         val trimmed = raw.orEmpty().trim()
         if (trimmed.equals("CONFIGURE_IN_SECRETS_PANEL", ignoreCase = true) ||
@@ -231,8 +254,6 @@ object PrivateApiClient {
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("X-Server-Code", CoinServerConfig().serverCode)
-            .header("X-App-Signature", CoinServerConfig().clientAccessKey)
         if (effectiveKey.isNotBlank()) {
             builder.header("X-Client-Key", effectiveKey)
         }
@@ -259,11 +280,14 @@ object PrivateApiClient {
         httpClient.newCall(request).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
+                val retryAfterSec = resp.header("Retry-After")?.trim()?.toLongOrNull()?.coerceAtLeast(0L)
+                    ?: parseRetryAfterFromBody(raw)
                 if (looksLikeHtml(raw)) {
                     throw PrivateApiException(
                         statusCode = resp.code,
                         message = "Server mengembalikan halaman HTML (${resp.code} Not Found), bukan JSON API. Periksa URL Server Hosting Anda.",
-                        body = raw
+                        body = raw,
+                        retryAfterSeconds = retryAfterSec
                     )
                 }
                 val parsed = parseErrorMessageFromBody(raw)
@@ -272,7 +296,8 @@ object PrivateApiClient {
                     statusCode = resp.code,
                     message = parsed.ifBlank { "HTTP ${resp.code}: ${resp.message}" },
                     body = raw,
-                    errorCode = parsedCode
+                    errorCode = parsedCode.ifBlank { if (resp.code == 429) "RATE_LIMITED" else "" },
+                    retryAfterSeconds = retryAfterSec
                 )
             }
             if (looksLikeHtml(raw)) {
@@ -884,9 +909,6 @@ object PrivateApiClient {
                 lastSeen = d.optLong("last_seen", 0L)
             )
         }
-        val coinPhone = dataObj.optString("coin_phone")
-            .ifBlank { root.optString("coin_phone") }
-            .ifBlank { PhoneNormalizer.normalize08OrNull(user.noTelepon).orEmpty() }
         val message = root.optString("message").ifBlank { dataObj.optString("message") }
         val requiresVerification = root.optBoolean("requires_verification", dataObj.optBoolean("requires_verification", false))
         val isVerified = root.optBoolean("is_verified", dataObj.optBoolean("is_verified", !requiresVerification))
@@ -895,7 +917,6 @@ object PrivateApiClient {
             token = token,
             user = user,
             storeSettings = store,
-            coinPhone = coinPhone,
             message = message,
             requiresVerification = requiresVerification,
             isVerified = isVerified,
@@ -904,39 +925,117 @@ object PrivateApiClient {
         )
     }
 
+    internal fun buildFetchTableUrl(
+        cleanBaseUrl: String,
+        table: String,
+        limit: Int,
+        offset: Int,
+        updatedAfterMs: Long? = null,
+        cursor: String? = null
+    ): String {
+        val params = mutableListOf(
+            "limit=${limit.coerceIn(1, 500)}",
+            "offset=${offset.coerceAtLeast(0)}"
+        )
+        if (updatedAfterMs != null && updatedAfterMs > 0L) {
+            params += "updated_after_ms=$updatedAfterMs"
+        }
+        if (!cursor.isNullOrBlank()) {
+            params += "cursor=${java.net.URLEncoder.encode(cursor, "UTF-8")}"
+        }
+        return "$cleanBaseUrl/api/sync/$table?${params.joinToString("&")}"
+    }
+
+    internal fun parseSyncPage(raw: String): SyncPageResult {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return SyncPageResult(emptyList())
+        return when {
+            trimmed.startsWith("[") -> {
+                val arr = JSONArray(trimmed)
+                val rows = List(arr.length()) { idx -> arr.optJSONObject(idx) }.filterNotNull()
+                SyncPageResult(rows = rows, hasMore = false)
+            }
+            trimmed.startsWith("{") -> {
+                val obj = JSONObject(trimmed)
+                val arr = obj.optJSONArray("rows")
+                    ?: obj.optJSONArray("data")
+                    ?: obj.optJSONArray("items")
+                    ?: JSONArray()
+                val rows = List(arr.length()) { idx -> arr.optJSONObject(idx) }.filterNotNull()
+                val paginationObj = obj.optJSONObject("pagination")
+                val hasMore = paginationObj?.optBoolean("has_more", false)
+                    ?: obj.optBoolean("has_more", false)
+                val nextOffsetRaw = when {
+                    paginationObj?.has("next_offset") == true && !paginationObj.isNull("next_offset") ->
+                        paginationObj.optInt("next_offset", -1)
+                    obj.has("next_offset") && !obj.isNull("next_offset") ->
+                        obj.optInt("next_offset", -1)
+                    else -> -1
+                }
+                val nextCursorRaw = paginationObj?.optString("next_cursor", "")
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+                    ?: obj.optString("next_cursor", "").takeIf { it.isNotBlank() && it != "null" }
+                SyncPageResult(
+                    rows = rows,
+                    hasMore = hasMore,
+                    nextOffset = nextOffsetRaw.takeIf { it >= 0 },
+                    nextCursor = nextCursorRaw
+                )
+            }
+            else -> SyncPageResult(emptyList())
+        }
+    }
+
     suspend fun fetchTable(
         baseUrl: String,
         authToken: String,
         clientKey: String,
         table: String,
-        updatedAfterMs: Long? = null
+        updatedAfterMs: Long? = null,
+        pageSize: Int = com.example.sync.WeakNetworkSyncStabilizer.recommendedPageSize(),
+        maxPages: Int = MAX_SYNC_PAGES
     ): List<JSONObject> {
         val cleanUrl = normalizeBaseUrl(baseUrl)
-        val query = if (updatedAfterMs != null && updatedAfterMs > 0L) {
-            "?updated_after_ms=$updatedAfterMs"
-        } else {
-            ""
-        }
-        val raw = executeWithWeakNetworkRetry {
-            buildRequestBuilder(
-                url = "$cleanUrl/api/sync/$table$query",
-                authToken = authToken,
-                clientKey = clientKey
-            ).get().build()
-        }.trim()
-        if (raw.isEmpty()) return emptyList()
-        val array = when {
-            raw.startsWith("[") -> JSONArray(raw)
-            raw.startsWith("{") -> {
-                val obj = JSONObject(raw)
-                obj.optJSONArray("rows")
-                    ?: obj.optJSONArray("data")
-                    ?: obj.optJSONArray("items")
-                    ?: JSONArray()
+        val safePageSize = pageSize.coerceIn(1, 500)
+        val safeMaxPages = maxPages.coerceIn(1, MAX_SYNC_PAGES)
+        val collected = ArrayList<JSONObject>()
+        var offset = 0
+        var cursor: String? = null
+        var pageIndex = 0
+
+        while (pageIndex < safeMaxPages) {
+            val requestUrl = buildFetchTableUrl(
+                cleanBaseUrl = cleanUrl,
+                table = table,
+                limit = safePageSize,
+                offset = offset,
+                updatedAfterMs = updatedAfterMs,
+                cursor = cursor
+            )
+            val raw = executeWithWeakNetworkRetry {
+                buildRequestBuilder(
+                    url = requestUrl,
+                    authToken = authToken,
+                    clientKey = clientKey
+                ).get().build()
             }
-            else -> JSONArray()
+            val page = parseSyncPage(raw)
+            collected.addAll(page.rows)
+            if (!page.hasMore || page.rows.isEmpty()) {
+                break
+            }
+            val nextCursor = page.nextCursor
+            val nextOffset = page.nextOffset ?: (offset + page.rows.size)
+            val progressed = (!nextCursor.isNullOrBlank() && nextCursor != cursor) || (nextOffset > offset)
+            if (!progressed) {
+                break
+            }
+            cursor = nextCursor
+            offset = nextOffset
+            pageIndex++
+            kotlinx.coroutines.delay(PAGE_PACING_DELAY_MS)
         }
-        return List(array.length()) { idx -> array.optJSONObject(idx) }.filterNotNull()
+        return collected
     }
 
     suspend fun upsertRows(

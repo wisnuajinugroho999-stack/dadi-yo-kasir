@@ -1419,12 +1419,6 @@ class KasirRepository(
                         )
                     )
                 }
-                val isTargetOwner = targetUser?.role?.equals("Owner", ignoreCase = true) == true ||
-                    targetUser?.role?.equals("Admin", ignoreCase = true) == true
-                if (apiRes.user.isOwner || isTargetOwner) {
-                    val coin08 = PhoneNormalizer.normalize08OrNull(normNewPhone).orEmpty()
-                    if (coin08.isNotBlank()) sessionPrefs.saveCoinWaPhone(coin08)
-                }
                 dao.getDeviceTransferRequestsOnce()
                     .filter { it.cashierEmail.equals(normEmail, true) && it.status == "PENDING" }
                     .forEach { req ->
@@ -1512,9 +1506,7 @@ class KasirRepository(
                         sessionPrefs.printerConfigFlow.first().second
                     )
                 }
-                if (phone08.isNotBlank()) sessionPrefs.saveCoinWaPhone(phone08)
             }
-
             dao.getDeviceTransferRequestsOnce()
                 .filter { it.cashierEmail.equals(normEmail, true) && it.status == "PENDING" }
                 .forEach { req ->
@@ -1562,7 +1554,6 @@ class KasirRepository(
                 token = freshToken,
                 user = updatedUser.toDomain().copy(sessionToken = freshToken),
                 storeSettings = updatedStoreDomain,
-                coinPhone = PhoneNormalizer.normalize08OrNull(normNewPhone).orEmpty(),
                 message = "Nomor HP berhasil diganti ke $normNewPhone.",
                 bindingStatus = "BOUND_ACTIVE",
                 deviceRecord = newDevice.toDomain()

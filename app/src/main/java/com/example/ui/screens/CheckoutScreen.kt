@@ -115,9 +115,6 @@ fun CheckoutScreen(
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val promoVouchers by viewModel.promoVouchers.collectAsStateWithLifecycle()
     val loyaltyConfig by viewModel.loyaltyConfig.collectAsStateWithLifecycle()
-    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
-    val isCadanganDepleted = com.example.domain.model.CoinRuleHelper.isCadanganDepleted(coinState.statusSnapshot?.client)
-    val isCheckoutBlocked = isCadanganDepleted
 
     var selectedMode by remember { mutableStateOf(PaymentOrderMode.BAYAR_LANGSUNG) }
     var paymentMethod by remember { mutableStateOf("Tunai") }
@@ -323,27 +320,6 @@ fun CheckoutScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (isCadanganDepleted) {
-                item {
-                    Surface(
-                        color = DangerRedContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("checkout_cadangan_depleted_banner")
-                    ) {
-                        Text(
-                            text = "Koin Cadangan habis (0). Isi koin atau beli Paket Unlimited di Pusat Coin untuk transaksi.",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DangerRed,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-            }
-
             item {
                 Text("Rincian Item Pesanan", style = MaterialTheme.typography.titleMedium)
             }
@@ -1407,7 +1383,6 @@ fun CheckoutScreen(
                                 submitCheckout(selectedMode, settlement, 0L, false)
                             }
                         },
-                        enabled = !isCheckoutBlocked,
                         modifier = Modifier
                             .weight(0.66f)
                             .height(52.dp)

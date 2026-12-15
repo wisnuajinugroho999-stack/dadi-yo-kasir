@@ -53,8 +53,8 @@ object PhoneNormalizer {
     }
 
     /**
-     * Converts any valid Indonesian mobile number into `08xxxxxxxxxx` (10-14 digits)
-     * required by Coin Server RPCs. Returns null when invalid.
+     * Converts any valid Indonesian mobile number into `08xxxxxxxxxx` (10-14 digits).
+     * Returns null when invalid.
      */
     fun normalize08OrNull(raw: String): String? {
         val norm628 = normalize628(raw)
@@ -656,8 +656,7 @@ enum class DashboardQuickMenu(val id: String, val label: String) {
     GENERATE_BARCODE("GENERATE_BARCODE", "Barcode / QR"),
     LAYANAN("LAYANAN", "Layanan"),
     RETUR_PENJUALAN("RETUR_PENJUALAN", "Retur"),
-    LOYALTY_VOUCHER("LOYALTY_VOUCHER", "Poin & Promo"),
-    PUSAT_COIN("PUSAT_COIN", "Pusat Coin");
+    LOYALTY_VOUCHER("LOYALTY_VOUCHER", "Poin & Promo");
 
     companion object {
         const val MAX_QUICK_ACCESS_MENUS = 4
@@ -958,4 +957,10 @@ object DeviceBindingErrorMapper {
     }
 }
 
+enum class NotificationSeverity {
+    INFO,
+    SUCCESS,
+    WARNING,
+    ERROR
+}
 

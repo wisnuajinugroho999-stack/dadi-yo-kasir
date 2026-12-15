@@ -1008,7 +1008,7 @@ private fun AdminRegistrationDialog(
                                 } else if (isPhoneValid) {
                                     "Tervalidasi: +$normalizedPhone628 ($normalizedPhone08)"
                                 } else {
-                                    "Wajib diisi untuk sinkronisasi akun & Pusat Coin server."
+                                    "Wajib diisi untuk sinkronisasi akun & verifikasi WhatsApp."
                                 }
                             )
                         },

@@ -92,7 +92,8 @@ CREATE TABLE IF NOT EXISTS products (
     updated_at_ms  BIGINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     KEY idx_products_barcode (kode_barcode),
-    KEY idx_products_updated (updated_at_ms)
+    KEY idx_products_updated (updated_at_ms),
+    KEY idx_products_updated_id (updated_at_ms, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS customers (
@@ -110,7 +111,8 @@ CREATE TABLE IF NOT EXISTS customers (
     updated_at_ms   BIGINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     KEY idx_customers_phone (no_telepon),
-    KEY idx_customers_updated (updated_at_ms)
+    KEY idx_customers_updated (updated_at_ms),
+    KEY idx_customers_updated_id (updated_at_ms, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS transactions (
@@ -131,7 +133,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     KEY idx_trx_tanggal (tanggal),
     KEY idx_trx_status (status),
     KEY idx_trx_customer (customer_id),
-    KEY idx_trx_updated (updated_at_ms)
+    KEY idx_trx_updated (updated_at_ms),
+    KEY idx_trx_updated_id (updated_at_ms, id_transaksi)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS cash_flows (
@@ -304,72 +307,21 @@ CREATE TABLE IF NOT EXISTS custom_items_history (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 2. COIN & CLOUD QUOTA ENGINE TABLES (Pusat Coin / Billing Server)
+-- 2. API RATE LIMITING & PAGINATED SYNC INDEXES (Server Hosting Protection)
 -- ----------------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS coin_clients (
-    no_wa               VARCHAR(32)  NOT NULL, -- Canonical 08xxxxxxxxxx
-    phone_628           VARCHAR(32)  NOT NULL DEFAULT '', -- Canonical 628xxxxxxxxxx
-    coin_free           INT          NOT NULL DEFAULT 300,
-    coin_reguler        INT          NOT NULL DEFAULT 0,
-    coin_cadangan       INT          NOT NULL DEFAULT 100,
-    cadangan_terpakai   INT          NOT NULL DEFAULT 0,
-    is_unlimited        TINYINT(1)   NOT NULL DEFAULT 0,
-    unlimited_until     VARCHAR(32)  NOT NULL DEFAULT '',
-    stop_next_day       TINYINT(1)   NOT NULL DEFAULT 0,
-    is_blocked_next_day TINYINT(1)   NOT NULL DEFAULT 0,
-    blocked_until       VARCHAR(32)  NULL,
-    server_code         VARCHAR(64)  NOT NULL DEFAULT 'KASIRKU-OFFICIAL-01',
-    device_id           VARCHAR(128) NULL DEFAULT NULL,
-    updated_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (no_wa),
-    KEY idx_coin_clients_device (device_id)
+CREATE TABLE IF NOT EXISTS api_rate_limits (
+    bucket_key         VARCHAR(160) NOT NULL,
+    window_start_sec   BIGINT       NOT NULL DEFAULT 0,
+    hit_count          INT          NOT NULL DEFAULT 1,
+    blocked_until_sec  BIGINT       NOT NULL DEFAULT 0,
+    updated_at         TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (bucket_key),
+    KEY idx_rate_limits_updated (updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS coin_packages (
-    id                     VARCHAR(64)  NOT NULL,
-    name                   VARCHAR(150) NOT NULL,
-    package_type           VARCHAR(24)  NOT NULL DEFAULT 'COIN', -- 'COIN' | 'UNLIMITED' | 'NEGO'
-    coin_amount            INT          NOT NULL DEFAULT 0,
-    duration_months        INT          NOT NULL DEFAULT 0,
-    price_idr              BIGINT       NOT NULL DEFAULT 0,
-    description            TEXT         NOT NULL,
-    service_fee_percent    DOUBLE       NOT NULL DEFAULT 0,
-    tax_percent            DOUBLE       NOT NULL DEFAULT 0,
-    discount_percent       DOUBLE       NOT NULL DEFAULT 0,
-    promo_active           TINYINT(1)   NOT NULL DEFAULT 0,
-    promo_poster_url       TEXT         NOT NULL,
-    promo_interval_minutes INT          NOT NULL DEFAULT 15,
-    is_active              TINYINT(1)   NOT NULL DEFAULT 1,
-    sort_order             INT          NOT NULL DEFAULT 0,
-    PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- Untuk database lama yang sudah ada sebelumnya, jalankan satu kali:
+-- ALTER TABLE transactions ADD INDEX idx_trx_updated_id (updated_at_ms, id_transaksi);
+-- ALTER TABLE products ADD INDEX idx_products_updated_id (updated_at_ms, id);
+-- ALTER TABLE customers ADD INDEX idx_customers_updated_id (updated_at_ms, id);
 
-CREATE TABLE IF NOT EXISTS coin_orders (
-    order_code      VARCHAR(64)  NOT NULL,
-    no_wa           VARCHAR(32)  NOT NULL,
-    package_id      VARCHAR(64)  NOT NULL,
-    package_name    VARCHAR(150) NOT NULL,
-    package_type    VARCHAR(24)  NOT NULL DEFAULT 'COIN',
-    coin_amount     INT          NOT NULL DEFAULT 0,
-    duration_months INT          NOT NULL DEFAULT 0,
-    amount_idr      BIGINT       NOT NULL DEFAULT 0,
-    qr_payload      TEXT         NOT NULL,
-    status          VARCHAR(24)  NOT NULL DEFAULT 'PENDING', -- 'PENDING' | 'PAID' | 'APPROVED' | 'CANCELLED'
-    created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    processed_at    TIMESTAMP    NULL,
-    PRIMARY KEY (order_code),
-    KEY idx_coin_orders_wa (no_wa, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS coin_mutations (
-    id            BIGINT       NOT NULL AUTO_INCREMENT,
-    no_wa         VARCHAR(32)  NOT NULL,
-    ref_code      VARCHAR(96)  NOT NULL,
-    action_type   VARCHAR(32)  NOT NULL, -- 'TRANSAKSI' | 'EKSPOR' | 'TOPUP' | 'ADD_KARYAWAN' | 'REGISTER_CLOUD'
-    coins_delta   INT          NOT NULL,
-    note          TEXT         NOT NULL,
-    created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_coin_mutations_ref (no_wa, ref_code, action_type)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

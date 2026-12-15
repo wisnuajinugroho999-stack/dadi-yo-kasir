@@ -186,17 +186,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun resilientCoinPackageSyncPaymentModeAndGoogleSitesEmbedWorkCorrectly() {
-        val now = 1_700_000_000_000L
-        assertTrue(com.example.sync.ResilientCloudSyncLayer.isPackageSyncStale(0L, now))
-        assertFalse(com.example.sync.ResilientCloudSyncLayer.isPackageSyncStale(now - 3_600_000L, now))
-        assertTrue(
-            com.example.sync.ResilientCloudSyncLayer.isPackageSyncStale(
-                now - com.example.domain.model.CoinCacheCodec.PACKAGE_SYNC_INTERVAL_MS - 1L,
-                now
-            )
-        )
-
+    fun paymentOrderModeOrderingAndGoogleSitesEmbedWorkCorrectly() {
         // Buat Pesanan appears right next to Bayar Langsung
         val modes = com.example.domain.model.PaymentOrderMode.entries
         assertEquals(com.example.domain.model.PaymentOrderMode.BAYAR_LANGSUNG, modes[0])
@@ -649,82 +639,16 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun coinActionCostsAndModelsMatchBusinessRules() {
-        assertEquals(75, com.example.domain.model.CoinRuleHelper.ADD_KARYAWAN_COIN_COST)
-        assertEquals(100, com.example.domain.model.CoinRuleHelper.REGISTER_CLOUD_COIN_COST)
-
+    fun userAccountCustomItemHistoryAndLoyaltyDefaultsWork() {
         val owner = UserAccount("USR-1", "Budi", "owner", "123456", "Owner", noTelepon = "6281234567890")
         assertEquals("6281234567890", owner.noTelepon)
         val hist = CustomItemHistory("C1", "Jasa Kado", "pcs", 15_000L, 2, 1000L)
         assertEquals("Jasa Kado", hist.namaProduk)
         assertEquals(15_000L, hist.hargaTerakhir)
-    }
-
-    @Test
-    fun coinLowBannerRepeaterAndCadanganDepletedAndLoyaltyDefaultsWork() {
-        assertEquals(15, com.example.domain.model.CoinRuleHelper.LOW_FREE_COIN_BANNER_THRESHOLD)
-        assertEquals(3L * 60L * 60L * 1000L, com.example.domain.model.CoinRuleHelper.LOW_COIN_ALERT_INTERVAL_MS)
-
-        val free15 = com.example.domain.model.CoinClientStatus(noWa = "081234567890", coinFree = 15, coinCadangan = 100, isUnlimited = false)
-        val free14 = free15.copy(coinFree = 14)
-        val free20CadUsed = free15.copy(coinFree = 20, cadanganTerpakai = 5)
-        val free20Safe = free15.copy(coinFree = 20, cadanganTerpakai = 0)
-        val cadanganZero = free15.copy(coinFree = 0, coinCadangan = 0, cadanganTerpakai = 100)
-        val unlimitedZero = cadanganZero.copy(isUnlimited = true)
-
-        assertTrue(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(free15))
-        assertTrue(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(free20CadUsed))
-        assertFalse(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(free20Safe))
-        assertFalse(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(unlimitedZero))
-
-        assertFalse(com.example.domain.model.CoinRuleHelper.shouldRepeatLowCoinBannerTimer(free15))
-        assertTrue(com.example.domain.model.CoinRuleHelper.shouldRepeatLowCoinBannerTimer(free14))
-
-        assertFalse(com.example.domain.model.CoinRuleHelper.isCadanganDepleted(free14))
-        assertTrue(com.example.domain.model.CoinRuleHelper.isCadanganDepleted(cadanganZero))
-        assertFalse(com.example.domain.model.CoinRuleHelper.isCadanganDepleted(unlimitedZero))
 
         assertFalse(com.example.domain.model.LoyaltyConfig().enabled)
         val emptyUnitCartItem = CartItem("CUSTOM-1", "", "Jasa", 10_000L, 2, "")
         assertEquals("", emptyUnitCartItem.satuan)
-    }
-
-    @Test
-    fun dynamicPackagePriceAndPromoBannerEligibilityWorkAccurately() {
-        val pkgWithAdjustments = com.example.domain.model.CoinPackage(
-            id = "pkg-promo",
-            name = "Paket 600 Coin Promo",
-            packageType = "COIN",
-            coinAmount = 600,
-            priceIdr = 100_000L,
-            serviceFeePercent = 2.0,
-            taxPercent = 11.0,
-            discountPercent = 10.0,
-            promoActive = true,
-            promoPosterUrl = "https://cdn.example.com/poster.png",
-            promoIntervalMinutes = 15,
-            isActive = true
-        )
-        val priced = com.example.domain.model.computeDynamicPackagePrice(pkgWithAdjustments)
-        assertFalse(priced.isNego)
-        assertTrue(priced.hasAdjustments)
-        assertEquals(100_000L, priced.basePrice)
-        assertEquals(10_000L, priced.discountAmount)
-        assertEquals(2_000L, priced.serviceFeeAmount)
-        assertEquals(11_000L, priced.taxAmount)
-        // base - discount + fee + tax = 100_000 - 10_000 + 2_000 + 11_000 = 103_000
-        assertEquals(103_000L, priced.finalPrice)
-        assertTrue(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments))
-
-        val negoPkg = pkgWithAdjustments.copy(packageType = "NEGO", priceIdr = 0L)
-        val negoPriced = com.example.domain.model.computeDynamicPackagePrice(negoPkg)
-        assertTrue(negoPriced.isNego)
-        assertFalse(negoPriced.hasAdjustments)
-        assertEquals(0L, negoPriced.finalPrice)
-
-        assertFalse(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments.copy(isActive = false)))
-        assertFalse(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments.copy(promoActive = false)))
-        assertFalse(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments.copy(promoPosterUrl = "  ")))
     }
 
     @Test
@@ -816,14 +740,6 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun isInvalidActionTypeErrorDetectsRpcAndPostgresRejections() {
-        assertTrue(com.example.data.remote.CoinServerClient.isInvalidActionTypeError(IllegalStateException("Invalid action type")))
-        assertTrue(com.example.data.remote.CoinServerClient.isInvalidActionTypeError(IllegalStateException("invalid input value for enum coin_action: ADD_KARYAWAN (22P02)")))
-        assertTrue(com.example.data.remote.CoinServerClient.isInvalidActionTypeError(IllegalStateException("new row violates check constraint action_type")))
-        assertFalse(com.example.data.remote.CoinServerClient.isInvalidActionTypeError(IllegalStateException("Saldo coin tidak mencukupi")))
-    }
-
-    @Test
     fun extractReadableErrorMapsSqlDuplicateUsernameAndPhoneCleanly() {
         val dupUsername = com.example.data.remote.PrivateApiException(
             409,
@@ -910,51 +826,57 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun coinRuleHelperDeductsBucketsImmediatelyAndAppliesOfflineQueue() {
-        val initial = com.example.domain.model.CoinClientStatus(
-            noWa = "081234567890",
-            coinFree = 2,
-            coinReguler = 3,
-            coinCadangan = 10,
-            totalCoins = 15,
-            isUnlimited = false
+    fun rollServerModelsSanitizeKeyCalculateBalanceAndBuildTopUpUrl() {
+        assertEquals("", com.example.domain.model.RollServerConfig.sanitizeApiKey(""))
+        assertEquals("", com.example.domain.model.RollServerConfig.sanitizeApiKey("CONFIGURE_IN_SECRETS_PANEL"))
+        assertEquals("ksrk_live_abc", com.example.domain.model.RollServerConfig.sanitizeApiKey("[ksrk_live_abc]"))
+        assertEquals("ksrk_live_abc", com.example.domain.model.RollServerConfig.sanitizeApiKey(" \"ksrk_live_abc\" "))
+
+        val nowMs = com.example.domain.model.RollServerConfig.parseIsoEpochMs("2026-12-15T10:00:00Z")
+        assertTrue(nowMs > 0L)
+        val futureIso = "2026-12-16T10:00:00Z"
+        val pastIso = "2026-12-14T10:00:00Z"
+
+        val stateWithOutbox = com.example.domain.model.RollServerState(
+            token = "jwt-123",
+            user = com.example.domain.model.RollUser("U-1", "Toko Maju", "owner"),
+            storeId = "ST-1",
+            storeCode = "KKU-007",
+            storeName = "Toko Maju",
+            isVerified = true,
+            rollBalance = 15,
+            reserveRollBalance = 30,
+            unlimitedActive = false,
+            unlimitedUntil = futureIso,
+            ledgerVersion = 9L,
+            offlineAllowance = com.example.domain.model.OfflineAllowance(
+                storeId = "ST-1",
+                maxOfflineRolls = 10,
+                ledgerVersion = 9L,
+                expiresAt = futureIso,
+                signature = "sig-abc"
+            ),
+            outbox = listOf(
+                com.example.domain.model.RollOutboxTransaction("kku-TRX-1", "Nota 1", "2026-12-15T09:50:00Z")
+            ),
+            lastSyncedAt = nowMs
         )
 
-        // First transaction deducts 1 from coinFree immediately
-        val afterOne = com.example.domain.model.CoinRuleHelper.deductLocalCoins(initial, 1)
-        assertEquals(1, afterOne.coinFree)
-        assertEquals(3, afterOne.coinReguler)
-        assertEquals(10, afterOne.coinCadangan)
-        assertEquals(14, afterOne.usableCoins)
+        assertTrue(stateWithOutbox.isLoggedIn())
+        assertFalse(stateWithOutbox.isUnlimitedValid(nowMs))
+        assertEquals(44, stateWithOutbox.getEffectiveRemainingRolls(nowMs))
+        assertTrue(stateWithOutbox.isOfflineAllowanceValid(nowMs))
+        assertEquals("https://mahika.mitraweb.it/serverol/?store=KKU-007", stateWithOutbox.getTopUpUrl())
 
-        // Spans Free -> Reguler -> Cadangan cleanly
-        val afterSix = com.example.domain.model.CoinRuleHelper.deductLocalCoins(initial, 6)
-        assertEquals(0, afterSix.coinFree)
-        assertEquals(0, afterSix.coinReguler)
-        assertEquals(9, afterSix.coinCadangan)
-        assertEquals(1, afterSix.cadanganTerpakai)
-        assertEquals(9, afterSix.usableCoins)
+        val unlimitedState = stateWithOutbox.copy(unlimitedActive = true, unlimitedUntil = futureIso)
+        assertTrue(unlimitedState.isUnlimitedValid(nowMs))
+        assertEquals(Int.MAX_VALUE, unlimitedState.getEffectiveRemainingRolls(nowMs))
 
-        // Unlimited accounts stay intact
-        val unlimited = initial.copy(isUnlimited = true)
-        assertEquals(unlimited, com.example.domain.model.CoinRuleHelper.deductLocalCoins(unlimited, 5))
-
-        // Stale totalCoins does not mask deducted bucket sum
-        val staleTotal = initial.copy(coinFree = 299, coinReguler = 0, coinCadangan = 100, totalCoins = 400)
-        assertEquals(399, staleTotal.usableCoins)
-
-        // Pending offline events deduct exact cost on top of snapshot
-        val pending = listOf(
-            com.example.domain.model.PendingCoinTransactionEvent("TRX-1", "081234567890", "TRANSAKSI"),
-            com.example.domain.model.PendingCoinTransactionEvent("TRX-2", "6281234567890", "TRANSAKSI"),
-            com.example.domain.model.PendingCoinTransactionEvent("TRX-OTHER", "089999999999", "TRANSAKSI")
-        )
-        val afterPending = com.example.domain.model.CoinRuleHelper.applyPendingOfflineDeductions(initial, pending)
-        assertEquals(0, afterPending.coinFree)
-        assertEquals(3, afterPending.coinReguler)
-        assertEquals(13, afterPending.usableCoins)
+        val expiredUnlimited = stateWithOutbox.copy(unlimitedActive = true, unlimitedUntil = pastIso)
+        assertFalse(expiredUnlimited.isUnlimitedValid(nowMs))
     }
 }
+
 
 
 

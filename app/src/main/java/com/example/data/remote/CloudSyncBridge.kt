@@ -34,6 +34,7 @@ object CloudSyncBridge {
     private const val TAG = "CloudSyncBridge"
     private const val DELTA_LOOKBACK_BUFFER_MS = 10_000L
     private const val FULL_RECONCILE_INTERVAL_MS = 3L * 60L * 60L * 1000L
+    private const val TABLE_PULL_PACING_MS = 50L
 
     private suspend fun safeOptionalPush(
         table: String,
@@ -57,6 +58,7 @@ object CloudSyncBridge {
         missingTables: MutableSet<String>,
         block: suspend () -> List<JSONObject>
     ): List<JSONObject>? {
+        kotlinx.coroutines.delay(TABLE_PULL_PACING_MS)
         return try {
             block()
         } catch (err: Throwable) {
@@ -497,18 +499,21 @@ object CloudSyncBridge {
             dao.replaceAllUsers(remoteUsers)
         }
 
+        kotlinx.coroutines.delay(TABLE_PULL_PACING_MS)
         val delCust = sessionPrefs.getPendingDeletedCustomers()
         val remoteCust = PrivateApiClient.fetchTable(baseUrl, authToken, clientKey, "customers")
             .map { jsonToCustomer(it) }
             .filter { it.id !in delCust }
         dao.replaceAllCustomers(remoteCust)
 
+        kotlinx.coroutines.delay(TABLE_PULL_PACING_MS)
         val delProd = sessionPrefs.getPendingDeletedProducts()
         val remoteProd = PrivateApiClient.fetchTable(baseUrl, authToken, clientKey, "products")
             .map { jsonToProduct(it) }
             .filter { it.id !in delProd }
         dao.replaceAllProducts(remoteProd)
 
+        kotlinx.coroutines.delay(TABLE_PULL_PACING_MS)
         val delTrx = sessionPrefs.getPendingDeletedTransactions()
         val remoteTrx = PrivateApiClient.fetchTable(baseUrl, authToken, clientKey, "transactions")
             .map { jsonToTransaction(it) }
@@ -516,12 +521,14 @@ object CloudSyncBridge {
         val items = remoteTrx.flatMap { parseItemsFromJson(it.idTransaksi, it.detailItemJson) }
         dao.replaceAllTransactionsWithItems(remoteTrx, items)
 
+        kotlinx.coroutines.delay(TABLE_PULL_PACING_MS)
         val delCash = sessionPrefs.getPendingDeletedCashFlows()
         val remoteCash = PrivateApiClient.fetchTable(baseUrl, authToken, clientKey, "cash_flows")
             .map { jsonToCashFlow(it) }
             .filter { it.idKas !in delCash }
         dao.replaceAllCashFlows(remoteCash)
 
+        kotlinx.coroutines.delay(TABLE_PULL_PACING_MS)
         val remoteStore = PrivateApiClient.fetchTable(baseUrl, authToken, clientKey, "store_settings")
             .firstOrNull()
         if (remoteStore != null) {

@@ -1,20 +1,17 @@
 # Spesifikasi REST API & Panduan Hosting Pribadi — Kasir KU (`mahika.mitraweb.it`)
 
-Dokumen ini mendefinisikan kontrak REST API, autentikasi (termasuk **Nomor HP wajib & tersinkron langsung**), skema data, WebSocket koin, serta panduan deploy server pada domain **`https://mahika.mitraweb.it`** beserta pembuatan build **APK** & **AAB**.
+Dokumen ini mendefinisikan kontrak REST API, autentikasi (termasuk **Nomor HP wajib & tersinkron langsung**), skema data, serta panduan deploy server pada domain **`https://mahika.mitraweb.it`** beserta pembuatan build **APK** & **AAB**.
 
 ---
 
 ## 1. Konfigurasi Dasar & Header Keamanan
 
 - **Base URL**: `https://mahika.mitraweb.it`
-- **WebSocket Coin**: `wss://mahika.mitraweb.it/ws/coin?no_wa={phone08}&server_code={serverCode}`
 - **Header Standar Request**:
   - `Accept: application/json`
   - `Content-Type: application/json; charset=utf-8` (atau `multipart/form-data` untuk upload)
   - `Authorization: Bearer <token>` *(dikembalikan saat register/login/kasir-login)*
   - `X-Client-Key: <API_CLIENT_KEY>` *(opsional/direkomendasikan dari `.env`)*
-  - `X-Server-Code: KASIRKU-OFFICIAL-01`
-  - `X-App-Signature: 889a7f31-kasirku-client-v1`
 
 ---
 
@@ -51,7 +48,7 @@ Mengirim kode OTP verifikasi ke WhatsApp / Email sebelum pendaftaran selesai.
 ```
 
 ### C. `POST /api/auth/register` *(Wajib Nomor HP & Sinkron Langsung)*
-Mendaftarkan akun Owner/Admin baru, memvalidasi & menormalisasi Nomor HP (`628...` dan `08...`), menyimpan ke tabel `users` (`no_telepon`, `phone_normalized`) dan `store_settings`, serta mem-provision akun awal `coin_clients` (300 Free Coin + 100 Cadangan Coin).
+Mendaftarkan akun Owner/Admin baru, memvalidasi & menormalisasi Nomor HP (`628...` dan `08...`), serta menyimpan ke tabel `users` (`no_telepon`, `phone_normalized`) dan `store_settings`.
 - **Request**:
 ```json
 {
@@ -75,7 +72,6 @@ Mendaftarkan akun Owner/Admin baru, memvalidasi & menormalisasi Nomor HP (`628..
 ```json
 {
   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "coin_phone": "081234567890",
   "message": "Pendaftaran berhasil dan tersinkron ke server mahika.mitraweb.it.",
   "user": {
     "id": "USR-OWNER-001",
@@ -123,11 +119,18 @@ Nilai `{table}` yang didukung:
 
 | Method & Path | Query / Body | Fungsi Client |
 |---|---|---|
-| `GET /api/sync/{table}` | `?updated_after_ms=1765000000000` (opsional delta pull) | Mengembalikan `{ "rows": [...] }` atau array JSON langsung |
+| `GET /api/sync/{table}` | `?limit=200&offset=0&updated_after_ms=1765000000000` (opsional `cursor`) | Mengembalikan `{ "rows": [...], "pagination": { "limit": 200, "offset": 0, "has_more": false, "next_offset": null, "next_cursor": null } }` |
 | `POST /api/sync/{table}/upsert` | `{ "rows": [ {...}, ... ] }` (max 150/batch) | `INSERT ... ON DUPLICATE KEY UPDATE` |
 | `POST /api/sync/{table}/delete` | `{ "id_column": "id", "ids": ["ID1", "ID2"] }` | Hapus batch berdasarkan primary key |
 | `DELETE /api/sync/{table}` | — | Reset data tabel (digunakan pada Reset Saldo) |
 | `POST /api/sync/products/adjust-stock` | `{ "product_id": "PRD-1", "delta": -2 }` | Penyesuaian stok atomik (`stok = GREATEST(0, stok + delta)`, abaikan jika `stok = -1`) |
+
+### Kebijakan Rate-Limit Server Hosting (`HTTP 429`)
+Gunakan modul `/docs/server_hosting/rate_limit_and_pagination.php` pada `api/index.php` agar endpoint tetap stabil saat traffic tinggi:
+- **Auth & OTP** (`/api/auth/send-otp`, `/api/auth/resend-otp`, `/api/auth/forgot-credentials`): maks `5 request / 120 detik` per IP/email.
+- **Login & Register** (`/api/auth/login`, `/api/auth/register`, `/api/auth/kasir-login`): maks `15 request / 60 detik` per IP.
+- **Sync & Storage** (`/api/sync/*`, `/api/storage/upload`): maks `120 request / 60 detik` per token/IP.
+- Jika melebihi batas, server mengembalikan HTTP `429 Too Many Requests` dengan header `Retry-After: <detik>` dan JSON `{ "ok": false, "code": "RATE_LIMITED", "retry_after_sec": <detik>, "message": "..." }`. Client Android otomatis menghormati cooldown `Retry-After` tersebut.
 
 ---
 
@@ -144,20 +147,7 @@ Nilai `{table}` yang didukung:
 
 ---
 
-## 5. Endpoint Coin Server (`/api/coin/*`)
-
-| Method & Path | Payload / Query | Keterangan |
-|---|---|---|
-| `GET /api/coin/status` | `?no_wa=081234567890` | Mengembalikan `{ client, payment_info, recent_orders, server_time_jakarta }` |
-| `GET /api/coin/packages` | — | Daftar paket Coin / Unlimited / Nego untuk top-up |
-| `POST /api/coin/consume` | `{ "no_wa": "081234567890", "ref_code": "TRX-100" }` | Potong 1 koin transaksi (idempoten by `ref_code`) |
-| `POST /api/coin/consume-action` | `{ "no_wa": "081234567890", "action_type": "EKSPOR", "ref_code": "..." }` | Potong koin fitur (`EKSPOR`, `ADD_KARYAWAN`, `REGISTER_CLOUD`) |
-| `POST /api/coin/orders` | `{ "no_wa": "081234567890", "package_id": "pkg-600" }` | Buat order top-up QRIS/Transfer |
-| `WS /ws/coin` | `?no_wa=081234567890&server_code=...` | Push realtime status saldo & status top-up |
-
----
-
-## 6. Variabel Konfigurasi (`.env`)
+## 5. Variabel Konfigurasi (`.env`)
 
 Buat file `.env` di root proyek Android (salin dari `.env.example`, jangan commit ke git publik):
 
@@ -173,9 +163,9 @@ Catatan:
 
 ---
 
-## 7. Checklist Deploy Hosting Pribadi (`mahika.mitraweb.it`)
+## 6. Checklist Deploy Hosting Pribadi (`mahika.mitraweb.it`)
 
 1. Buat database MySQL/MariaDB di panel hosting (`mahika.mitraweb.it`), lalu import `/docs/private_hosting_schema.sql`.
-2. Deploy aplikasi backend (Node.js/Express, PHP/Laravel, atau Go) di subdomain/root `https://mahika.mitraweb.it` yang mengimplementasikan seluruh endpoint pada Bagian 2–5 serta meng-host Web POS statis dari `/web/index.html` di root `/` atau `/web/`.
-3. Aktifkan SSL/TLS (HTTPS wajib di Android 9+ dan Google Sites embed) serta izinkan header CORS (`Authorization`, `Content-Type`, `X-Client-Key`, `X-Server-Code`, `X-App-Signature`) dan Upgrade WebSocket pada Nginx/Apache untuk `/ws/coin`.
+2. Deploy aplikasi backend (Node.js/Express, PHP/Laravel, atau Go) di subdomain/root `https://mahika.mitraweb.it` yang mengimplementasikan seluruh endpoint pada Bagian 2–4 serta meng-host Web POS statis dari `/web/index.html` di root `/` atau `/web/`.
+3. Aktifkan SSL/TLS (HTTPS wajib di Android 9+ dan Google Sites embed) serta izinkan header CORS (`Authorization`, `Content-Type`, `X-Client-Key`).
 4. Uji endpoint kesehatan: `curl -i https://mahika.mitraweb.it/api/health`.

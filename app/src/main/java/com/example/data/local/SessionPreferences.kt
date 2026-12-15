@@ -91,20 +91,8 @@ class SessionPreferences(private val context: Context) {
         val LOYALTY_PLATINUM_DISC = intPreferencesKey("loyalty_platinum_disc")
         val LOCAL_DAILY_TRX_DATE = stringPreferencesKey("local_daily_trx_date")
         val LOCAL_DAILY_TRX_COUNT = intPreferencesKey("local_daily_trx_count")
-        val COIN_WA_PHONE = stringPreferencesKey("coin_wa_phone")
-        val COIN_STATUS_CACHE_JSON = stringPreferencesKey("coin_status_cache_json")
-        val COIN_PACKAGES_SYNC_MS = longPreferencesKey("coin_packages_sync_ms")
-        val COIN_PACKAGES_CACHE_JSON = stringPreferencesKey("coin_packages_cache_json")
-        val PENDING_COIN_EVENTS_JSON = stringPreferencesKey("pending_coin_events_json")
-        val LAST_KNOWN_COIN_PHONE = stringPreferencesKey("last_known_coin_phone")
-        val LAST_KNOWN_COIN_TOTAL = intPreferencesKey("last_known_coin_total")
-        val LAST_KNOWN_COIN_UNLIMITED = booleanPreferencesKey("last_known_coin_unlimited")
-        val LAST_CELEBRATED_COIN_ORDER = stringPreferencesKey("last_celebrated_coin_order")
-        val CLOUD_REGISTERED_PHONES = stringSetPreferencesKey("cloud_registered_phones")
         val SELECTED_USER_ROLE = stringPreferencesKey("selected_user_role")
         val TRANSACTION_RETENTION_DAYS = intPreferencesKey("transaction_retention_days")
-        val OFFLINE_COIN_FAILURES_JSON = stringPreferencesKey("offline_coin_failures_json")
-        val COIN_USER_EMAIL = stringPreferencesKey("coin_user_email")
         val LAST_ACTIVITY_AT_MS = longPreferencesKey("last_activity_at_ms")
         val DEVICE_BOUND_EMAIL = stringPreferencesKey("device_bound_email")
         val DEVICE_BOUND_PHONE = stringPreferencesKey("device_bound_phone")
@@ -119,6 +107,7 @@ class SessionPreferences(private val context: Context) {
         val PENDING_ACCOUNT_RESET_OTP_CODE = stringPreferencesKey("pending_account_reset_otp_code")
         val PENDING_ACCOUNT_RESET_OTP_EXP_MS = longPreferencesKey("pending_account_reset_otp_exp_ms")
         val IS_DARK_THEME = booleanPreferencesKey("is_dark_theme")
+        val ROLL_SERVER_STATE_JSON = stringPreferencesKey("roll_server_state_v1")
     }
 
     companion object {
@@ -202,13 +191,6 @@ class SessionPreferences(private val context: Context) {
         (prefs[Keys.TRANSACTION_RETENTION_DAYS] ?: DEFAULT_RETENTION_DAYS).coerceIn(90, 180)
     }.distinctUntilChanged()
 
-    val offlineCoinFailuresFlow: Flow<List<com.example.domain.model.OfflineCoinFailureRecord>> =
-        context.kasirDataStore.data.map { prefs ->
-            com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(
-                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] ?: ""
-            )
-        }.distinctUntilChanged()
-
     val quickAccessMenusFlow: Flow<List<String>> = context.kasirDataStore.data.map { prefs ->
         val raw = prefs[Keys.QUICK_ACCESS_MENU_IDS].orEmpty()
         if (raw.isBlank()) {
@@ -275,20 +257,6 @@ class SessionPreferences(private val context: Context) {
         )
     }.distinctUntilChanged()
 
-    val coinWaPhoneFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
-        prefs[Keys.COIN_WA_PHONE] ?: ""
-    }.distinctUntilChanged()
-
-    val coinStatusCacheFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
-        prefs[Keys.COIN_STATUS_CACHE_JSON] ?: ""
-    }.distinctUntilChanged()
-
-    val pendingCoinEventsCountFlow: Flow<Int> = context.kasirDataStore.data.map { prefs ->
-        com.example.domain.model.CoinCacheCodec
-            .decodePendingEvents(prefs[Keys.PENDING_COIN_EVENTS_JSON] ?: "")
-            .size
-    }.distinctUntilChanged()
-
     suspend fun saveDatabaseConnection(
         connectionLabel: String,
         apiBaseUrl: String,
@@ -335,13 +303,6 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.LOGGED_IN_USER_ID] = ""
             prefs[Keys.LOGGED_IN_USER_ROLE] = ""
             prefs.remove(Keys.API_AUTH_TOKEN)
-            prefs.remove(Keys.COIN_WA_PHONE)
-            prefs.remove(Keys.COIN_USER_EMAIL)
-            prefs.remove(Keys.COIN_STATUS_CACHE_JSON)
-            prefs.remove(Keys.LAST_KNOWN_COIN_PHONE)
-            prefs.remove(Keys.LAST_KNOWN_COIN_TOTAL)
-            prefs.remove(Keys.LAST_KNOWN_COIN_UNLIMITED)
-            prefs.remove(Keys.LAST_CELEBRATED_COIN_ORDER)
         }
     }
 
@@ -406,17 +367,7 @@ class SessionPreferences(private val context: Context) {
             prefs.remove(Keys.SAVED_STORE_NOTE)
             prefs.remove(Keys.SAVED_STORE_LOGO_URL)
             prefs.remove(Keys.PROFILE_SETUP_COMPLETED)
-            prefs.remove(Keys.CLOUD_REGISTERED_PHONES)
             prefs.remove(Keys.SELECTED_USER_ROLE)
-            prefs.remove(Keys.COIN_WA_PHONE)
-            prefs.remove(Keys.COIN_USER_EMAIL)
-            prefs.remove(Keys.COIN_STATUS_CACHE_JSON)
-            prefs.remove(Keys.PENDING_COIN_EVENTS_JSON)
-            prefs.remove(Keys.LAST_KNOWN_COIN_PHONE)
-            prefs.remove(Keys.LAST_KNOWN_COIN_TOTAL)
-            prefs.remove(Keys.LAST_KNOWN_COIN_UNLIMITED)
-            prefs.remove(Keys.LAST_CELEBRATED_COIN_ORDER)
-            prefs.remove(Keys.OFFLINE_COIN_FAILURES_JSON)
             prefs.remove(Keys.LAST_ACTIVITY_AT_MS)
             prefs.remove(Keys.DEVICE_BOUND_EMAIL)
             prefs.remove(Keys.DEVICE_BOUND_PHONE)
@@ -981,125 +932,6 @@ class SessionPreferences(private val context: Context) {
         return updatedCount
     }
 
-    suspend fun getCoinWaPhone(): String =
-        context.kasirDataStore.data.first()[Keys.COIN_WA_PHONE] ?: ""
-
-    suspend fun saveCoinWaPhone(phone08: String) {
-        context.kasirDataStore.edit { prefs ->
-            prefs[Keys.COIN_WA_PHONE] = phone08.trim()
-        }
-    }
-
-    suspend fun getCoinUserEmail(): String =
-        (context.kasirDataStore.data.first()[Keys.COIN_USER_EMAIL] ?: "").trim().lowercase()
-
-    suspend fun saveCoinUserEmail(email: String) {
-        val clean = email.trim().lowercase()
-        context.kasirDataStore.edit { prefs ->
-            if (clean.isBlank()) prefs.remove(Keys.COIN_USER_EMAIL)
-            else prefs[Keys.COIN_USER_EMAIL] = clean
-        }
-    }
-
-    suspend fun saveCoinStatusCacheJson(rawJson: String) {
-        context.kasirDataStore.edit { prefs ->
-            if (rawJson.isBlank()) {
-                prefs.remove(Keys.COIN_STATUS_CACHE_JSON)
-            } else {
-                prefs[Keys.COIN_STATUS_CACHE_JSON] = rawJson
-            }
-        }
-    }
-
-    suspend fun getCoinStatusCacheJson(): String =
-        context.kasirDataStore.data.first()[Keys.COIN_STATUS_CACHE_JSON] ?: ""
-
-    suspend fun getCoinTopupBaseline(): CoinTopupBaseline {
-        val prefs = context.kasirDataStore.data.first()
-        return CoinTopupBaseline(
-            phone08 = prefs[Keys.LAST_KNOWN_COIN_PHONE] ?: "",
-            totalCoins = prefs[Keys.LAST_KNOWN_COIN_TOTAL] ?: -1,
-            isUnlimited = prefs[Keys.LAST_KNOWN_COIN_UNLIMITED] ?: false,
-            lastCelebratedOrderCode = prefs[Keys.LAST_CELEBRATED_COIN_ORDER] ?: ""
-        )
-    }
-
-    suspend fun saveCoinTopupBaseline(
-        phone08: String,
-        totalCoins: Int,
-        isUnlimited: Boolean,
-        celebratedOrderCode: String? = null
-    ) {
-        context.kasirDataStore.edit { prefs ->
-            prefs[Keys.LAST_KNOWN_COIN_PHONE] = phone08.trim()
-            prefs[Keys.LAST_KNOWN_COIN_TOTAL] = totalCoins
-            prefs[Keys.LAST_KNOWN_COIN_UNLIMITED] = isUnlimited
-            if (!celebratedOrderCode.isNullOrBlank()) {
-                prefs[Keys.LAST_CELEBRATED_COIN_ORDER] = celebratedOrderCode.trim()
-            }
-        }
-    }
-
-    suspend fun getCoinPackagesCache(): Pair<Long, String> {
-        val prefs = context.kasirDataStore.data.first()
-        val ms = prefs[Keys.COIN_PACKAGES_SYNC_MS] ?: 0L
-        val json = prefs[Keys.COIN_PACKAGES_CACHE_JSON] ?: ""
-        return ms to json
-    }
-
-    suspend fun saveCoinPackagesCache(syncMs: Long, rawJson: String) {
-        context.kasirDataStore.edit { prefs ->
-            prefs[Keys.COIN_PACKAGES_SYNC_MS] = syncMs
-            if (rawJson.isBlank()) {
-                prefs.remove(Keys.COIN_PACKAGES_CACHE_JSON)
-            } else {
-                prefs[Keys.COIN_PACKAGES_CACHE_JSON] = rawJson
-            }
-        }
-    }
-
-    suspend fun getPendingCoinEventsJson(): String =
-        context.kasirDataStore.data.first()[Keys.PENDING_COIN_EVENTS_JSON] ?: ""
-
-    suspend fun savePendingCoinEventsJson(rawJson: String) {
-        context.kasirDataStore.edit { prefs ->
-            if (rawJson.isBlank()) {
-                prefs.remove(Keys.PENDING_COIN_EVENTS_JSON)
-            } else {
-                prefs[Keys.PENDING_COIN_EVENTS_JSON] = rawJson
-            }
-        }
-    }
-
-    val cloudRegisteredPhonesFlow: Flow<Set<String>> = context.kasirDataStore.data.map { prefs ->
-        prefs[Keys.CLOUD_REGISTERED_PHONES].orEmpty()
-    }.distinctUntilChanged()
-
-    suspend fun isCloudRegistered(phoneOrKey: String): Boolean {
-        val clean = phoneOrKey.trim()
-        if (clean.isBlank()) return false
-        val registered = context.kasirDataStore.data.first()[Keys.CLOUD_REGISTERED_PHONES].orEmpty()
-        val norm628 = com.example.domain.model.PhoneNormalizer.normalize628(clean)
-        val norm08 = com.example.domain.model.PhoneNormalizer.normalize08OrNull(clean).orEmpty()
-        return clean in registered ||
-            (norm628.isNotBlank() && norm628 in registered) ||
-            (norm08.isNotBlank() && norm08 in registered)
-    }
-
-    suspend fun markCloudRegistered(phoneOrKey: String) {
-        val clean = phoneOrKey.trim()
-        if (clean.isBlank()) return
-        val norm628 = com.example.domain.model.PhoneNormalizer.normalize628(clean)
-        val norm08 = com.example.domain.model.PhoneNormalizer.normalize08OrNull(clean).orEmpty()
-        context.kasirDataStore.edit { prefs ->
-            val updated = prefs[Keys.CLOUD_REGISTERED_PHONES].orEmpty().toMutableSet()
-            updated.add(clean)
-            if (norm628.isNotBlank()) updated.add(norm628)
-            if (norm08.isNotBlank()) updated.add(norm08)
-            prefs[Keys.CLOUD_REGISTERED_PHONES] = updated
-        }
-    }
-
     val selectedUserRoleFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
         prefs[Keys.SELECTED_USER_ROLE] ?: ""
     }.distinctUntilChanged()
@@ -1110,51 +942,6 @@ class SessionPreferences(private val context: Context) {
     suspend fun setSelectedUserRole(role: String) {
         context.kasirDataStore.edit { prefs ->
             prefs[Keys.SELECTED_USER_ROLE] = role.trim().uppercase()
-        }
-    }
-
-    suspend fun appendOfflineCoinFailure(record: com.example.domain.model.OfflineCoinFailureRecord) {
-        context.kasirDataStore.edit { prefs ->
-            val current = com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(
-                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] ?: ""
-            )
-            if (current.any { it.refCode == record.refCode && it.actionType == record.actionType }) return@edit
-            val updated = (current + record).takeLast(50)
-            prefs[Keys.OFFLINE_COIN_FAILURES_JSON] =
-                com.example.domain.model.CoinCacheCodec.encodeOfflineCoinFailures(updated)
-        }
-    }
-
-    suspend fun dismissOfflineCoinFailure(id: String) {
-        context.kasirDataStore.edit { prefs ->
-            val current = com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(
-                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] ?: ""
-            )
-            val remaining = current.filterNot { it.id == id }
-            if (remaining.isEmpty()) {
-                prefs.remove(Keys.OFFLINE_COIN_FAILURES_JSON)
-            } else {
-                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] =
-                    com.example.domain.model.CoinCacheCodec.encodeOfflineCoinFailures(remaining)
-            }
-        }
-    }
-
-    suspend fun clearOfflineCoinFailures() {
-        context.kasirDataStore.edit { prefs ->
-            prefs.remove(Keys.OFFLINE_COIN_FAILURES_JSON)
-        }
-    }
-
-    suspend fun getPromoLastShownMs(packageId: String): Long {
-        val key = longPreferencesKey("mahika_promo_last_shown_${packageId.trim()}")
-        return context.kasirDataStore.data.first()[key] ?: 0L
-    }
-
-    suspend fun setPromoLastShownMs(packageId: String, timestampMs: Long) {
-        val key = longPreferencesKey("mahika_promo_last_shown_${packageId.trim()}")
-        context.kasirDataStore.edit { prefs ->
-            prefs[key] = timestampMs
         }
     }
 
@@ -1359,6 +1146,27 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.IS_DARK_THEME] = isDark
         }
     }
+
+    val rollServerStateFlow: Flow<com.example.domain.model.RollServerState> = context.kasirDataStore.data.map { prefs ->
+        com.example.domain.model.RollServerState.fromJsonString(prefs[Keys.ROLL_SERVER_STATE_JSON])
+    }.distinctUntilChanged()
+
+    suspend fun getRollServerState(): com.example.domain.model.RollServerState =
+        com.example.domain.model.RollServerState.fromJsonString(
+            context.kasirDataStore.data.first()[Keys.ROLL_SERVER_STATE_JSON]
+        )
+
+    suspend fun saveRollServerState(state: com.example.domain.model.RollServerState) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.ROLL_SERVER_STATE_JSON] = state.toJsonString()
+        }
+    }
+
+    suspend fun clearRollServerState() {
+        context.kasirDataStore.edit { prefs ->
+            prefs.remove(Keys.ROLL_SERVER_STATE_JSON)
+        }
+    }
 }
 
 data class PendingPhoneChangeOtp(
@@ -1372,13 +1180,6 @@ data class PendingAccountResetOtp(
     val email: String,
     val otpCode: String,
     val expiresAtMs: Long
-)
-
-data class CoinTopupBaseline(
-    val phone08: String = "",
-    val totalCoins: Int = -1,
-    val isUnlimited: Boolean = false,
-    val lastCelebratedOrderCode: String = ""
 )
 
 data class StoreProfileBackup(

@@ -519,57 +519,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `resilient sync layer queues offline coin events without duplicate refCode and clears cleanly`() = kotlinx.coroutines.runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = com.example.data.local.SessionPreferences(context)
-        try {
-            val samplePackages = listOf(
-                com.example.domain.model.CoinPackage(
-                    id = "pkg-300",
-                    name = "Paket 300 Coin",
-                    packageType = "COIN",
-                    coinAmount = 300,
-                    priceIdr = 25_000L,
-                    sortOrder = 1
-                ),
-                com.example.domain.model.CoinPackage(
-                    id = "pkg-unl-1m",
-                    name = "Unlimited 1 Bulan",
-                    packageType = "UNLIMITED",
-                    durationMonths = 1,
-                    priceIdr = 45_000L,
-                    sortOrder = 2
-                )
-            )
-            val encodedPkgs = com.example.domain.model.CoinCacheCodec.encodePackages(samplePackages)
-            val decodedPkgs = com.example.domain.model.CoinCacheCodec.decodePackages(encodedPkgs)
-            assertEquals(samplePackages.size, decodedPkgs.size)
-            assertEquals("Paket 300 Coin", decodedPkgs.first().name)
-
-            prefs.savePendingCoinEventsJson("")
-            val count1 = com.example.sync.ResilientCloudSyncLayer.enqueueOfflineCoinEvent(
-                sessionPrefs = prefs,
-                phone08 = "081234567890",
-                refCode = "TRX-OFFLINE-1"
-            )
-            assertEquals(1, count1)
-            // Idempotent duplicate refCode does not double-enqueue
-            val count2 = com.example.sync.ResilientCloudSyncLayer.enqueueOfflineCoinEvent(
-                sessionPrefs = prefs,
-                phone08 = "081234567890",
-                refCode = "TRX-OFFLINE-1"
-            )
-            assertEquals(1, count2)
-            assertEquals(1, prefs.pendingCoinEventsCountFlow.first())
-
-            prefs.savePendingCoinEventsJson("")
-            assertEquals(0, prefs.pendingCoinEventsCountFlow.first())
-        } finally {
-            prefs.savePendingCoinEventsJson("")
-        }
-    }
-
-    @Test
     fun `warehouse inbound outbound opname and pdf excel exports work offline`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = com.example.data.local.KasirDatabase.getInstance(context)
@@ -1715,246 +1664,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `coin server phone normalization converts 62 and 8 prefixes and rejects invalid phones`() {
-        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("+62 812-3456-7890"))
-        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("6281234567890"))
-        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("81234567890"))
-        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("081234567890"))
-
-        val invalidResult = runCatching {
-            com.example.data.remote.CoinServerClient.normalizePhone08("12345")
-        }
-        assertTrue(invalidResult.isFailure)
-        val ex = invalidResult.exceptionOrNull() as? com.example.domain.model.CoinServerException
-        assertEquals(com.example.domain.model.CoinErrorType.INVALID_PHONE, ex?.errorType)
-    }
-
-    @Test
-    fun `coin server parses status consume and order JSON payloads cleanly`() {
-        val statusJson = org.json.JSONObject(
-            """
-            {
-              "client": {
-                "no_wa": "081234567890",
-                "coin_free": 10,
-                "coin_reguler": 0,
-                "coin_cadangan": 5,
-                "total_coins": 15,
-                "is_unlimited": false,
-                "low_coin_warning": true,
-                "cadangan_terpakai": 95,
-                "stop_next_day": false,
-                "is_blocked_next_day": false
-              },
-              "payment_info": {
-                "admin_wa": "081234567890",
-                "bank_name": "BCA",
-                "bank_account_no": "1234567890",
-                "bank_account_name": "PT Coin Server Nusantara",
-                "default_free_coins": 300,
-                "default_cadangan_coins": 100
-              },
-              "recent_orders": [],
-              "server_time_jakarta": "2026-12-07 19:18:45"
-            }
-            """.trimIndent()
-        )
-        val snap = com.example.data.remote.CoinServerClient.parseStatusSnapshot(statusJson)
-        assertEquals("081234567890", snap.client.noWa)
-        assertEquals(10, snap.client.coinFree)
-        assertEquals(5, snap.client.coinCadangan)
-        assertEquals(15, snap.client.usableCoins)
-        assertTrue(snap.client.isLowWarning)
-        assertFalse(snap.client.isExhaustedOrBlocked)
-        assertEquals("BCA", snap.paymentInfo.bankName)
-
-        val consumeRes = com.example.data.remote.CoinServerClient.parseConsumeResult(
-            """
-            {
-              "success": true,
-              "coins_charged": 50,
-              "client": {
-                "no_wa": "081234567890",
-                "coin_free": 0,
-                "coin_reguler": 100,
-                "coin_cadangan": 100,
-                "total_coins": 200,
-                "is_unlimited": false
-              }
-            }
-            """.trimIndent(),
-            actionType = "EKSPOR"
-        )
-        assertTrue(consumeRes.success)
-        assertEquals(50, consumeRes.coinsCharged)
-        assertEquals(200, consumeRes.client?.usableCoins)
-
-        val orderRes = com.example.data.remote.CoinServerClient.parseCreateOrderResult(
-            """
-            {
-              "order": {
-                "order_code": "ORD-20261207-0042",
-                "package_id": "pkg-600",
-                "package_name": "Paket 600 Coin",
-                "amount_idr": 49000,
-                "status": "PENDING"
-              },
-              "payment_info": {
-                "admin_wa": "081234567890",
-                "bank_name": "BCA",
-                "bank_account_no": "1234567890",
-                "bank_account_name": "PT Coin Server Nusantara"
-              }
-            }
-            """.trimIndent(),
-            fallbackPackageId = "pkg-600"
-        )
-        assertEquals("ORD-20261207-0042", orderRes.order.orderCode)
-        assertEquals(49_000L, orderRes.order.amountIdr)
-        assertTrue(orderRes.order.qrPayload.contains("ORD-20261207-0042"))
-
-        assertEquals(
-            com.example.domain.model.CoinErrorType.MAINTENANCE,
-            com.example.data.remote.CoinServerClient.classifyMessage("Server maintenance").errorType
-        )
-        assertEquals(
-            com.example.domain.model.CoinErrorType.CLIENT_BLOCKED,
-            com.example.data.remote.CoinServerClient.classifyMessage("Client blocked by admin").errorType
-        )
-    }
-
-    @Test
-    fun `session preferences persists confirmed coin whatsapp phone locally`() = kotlinx.coroutines.test.runTest {
-        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
-        val prefs = com.example.data.local.SessionPreferences(app)
-        prefs.saveCoinWaPhone("081299887766")
-        assertEquals("081299887766", prefs.getCoinWaPhone())
-        prefs.saveCoinWaPhone("")
-    }
-
-    @Test
-    fun `coin rule helper triggers setup cloud at 5 or fewer coins unless unlimited`() {
-        val low5 = com.example.domain.model.CoinClientStatus(noWa = "081234567890", totalCoins = 5, isUnlimited = false)
-        val ok6 = com.example.domain.model.CoinClientStatus(noWa = "081234567890", totalCoins = 6, isUnlimited = false)
-        val unlimitedLow = com.example.domain.model.CoinClientStatus(noWa = "081234567890", totalCoins = 2, isUnlimited = true)
-
-        assertTrue(com.example.domain.model.CoinRuleHelper.shouldTriggerSetupForLowCoin(low5))
-        assertFalse(com.example.domain.model.CoinRuleHelper.shouldTriggerSetupForLowCoin(ok6))
-        assertFalse(com.example.domain.model.CoinRuleHelper.shouldTriggerSetupForLowCoin(unlimitedLow))
-        assertFalse(com.example.domain.model.CoinRuleHelper.shouldTriggerSetupForLowCoin(null))
-    }
-
-    @Test
-    fun `coin rule helper detects topup coin increase and unlimited activation cleanly`() {
-        val snapshotCoin = com.example.domain.model.CoinStatusSnapshot(
-            client = com.example.domain.model.CoinClientStatus(
-                noWa = "081234567890",
-                coinFree = 10,
-                coinReguler = 300,
-                totalCoins = 310,
-                isUnlimited = false
-            ),
-            recentOrders = listOf(
-                com.example.domain.model.CoinOrderSummary(
-                    orderCode = "ORD-9001",
-                    packageName = "Paket 300 Coin",
-                    amountIdr = 29_000L,
-                    status = "PAID"
-                )
-            )
-        )
-
-        // First phone confirmation (prevPhone08 blank) must not trigger false topup celebration
-        assertNull(
-            com.example.domain.model.CoinRuleHelper.detectTopupSuccess(
-                prevPhone08 = "",
-                prevTotalCoins = 0,
-                prevUnlimited = false,
-                lastCelebratedOrderCode = "",
-                newSnapshot = snapshotCoin
-            )
-        )
-
-        val coinTopup = com.example.domain.model.CoinRuleHelper.detectTopupSuccess(
-            prevPhone08 = "081234567890",
-            prevTotalCoins = 10,
-            prevUnlimited = false,
-            lastCelebratedOrderCode = "",
-            newSnapshot = snapshotCoin
-        )
-        assertNotNull(coinTopup)
-        assertEquals(300, coinTopup?.addedCoins)
-        assertEquals(310, coinTopup?.newTotalCoins)
-        assertEquals("ORD-9001", coinTopup?.orderCode)
-        assertFalse(coinTopup?.isUnlimitedActivated ?: true)
-
-        val snapshotUnl = com.example.domain.model.CoinStatusSnapshot(
-            client = com.example.domain.model.CoinClientStatus(
-                noWa = "081234567890",
-                totalCoins = 310,
-                isUnlimited = true,
-                unlimitedUntil = "2027-01-08"
-            ),
-            recentOrders = listOf(
-                com.example.domain.model.CoinOrderSummary(
-                    orderCode = "ORD-9002",
-                    packageName = "Paket 1 Bulan Unlimited Coin",
-                    status = "APPROVED"
-                )
-            )
-        )
-        val unlNotice = com.example.domain.model.CoinRuleHelper.detectTopupSuccess(
-            prevPhone08 = "081234567890",
-            prevTotalCoins = 310,
-            prevUnlimited = false,
-            lastCelebratedOrderCode = "ORD-9001",
-            newSnapshot = snapshotUnl
-        )
-        assertNotNull(unlNotice)
-        assertTrue(unlNotice?.isUnlimitedActivated ?: false)
-        assertEquals("2027-01-08", unlNotice?.unlimitedUntil)
-        assertEquals("ORD-9002", unlNotice?.orderCode)
-    }
-
-    @Test
-    fun `coin cache codec roundtrips full status snapshot accurately`() {
-        val original = com.example.domain.model.CoinStatusSnapshot(
-            client = com.example.domain.model.CoinClientStatus(
-                noWa = "081234567890",
-                coinFree = 120,
-                coinReguler = 300,
-                coinCadangan = 100,
-                totalCoins = 520,
-                isUnlimited = false
-            ),
-            paymentInfo = com.example.domain.model.CoinPaymentInfo(
-                adminWa = "085611112222",
-                bankName = "BRI",
-                bankAccountNo = "99887766",
-                bankAccountName = "Kasir Server"
-            ),
-            recentOrders = listOf(
-                com.example.domain.model.CoinOrderSummary(
-                    orderCode = "ORD-CACHE-1",
-                    packageId = "pkg-300",
-                    packageName = "Paket 300 Coin",
-                    amountIdr = 29_000L,
-                    status = "PAID"
-                )
-            ),
-            serverTimeJakarta = "2026-12-08 09:00:00",
-            fetchedAtMs = 1765159200000L
-        )
-        val encoded = com.example.domain.model.CoinCacheCodec.encodeStatusSnapshot(original)
-        val decoded = com.example.domain.model.CoinCacheCodec.decodeStatusSnapshot(encoded)
-        assertNotNull(decoded)
-        assertEquals(original.client.noWa, decoded?.client?.noWa)
-        assertEquals(original.client.usableCoins, decoded?.client?.usableCoins)
-        assertEquals(original.paymentInfo.adminWa, decoded?.paymentInfo?.adminWa)
-        assertEquals("ORD-CACHE-1", decoded?.recentOrders?.firstOrNull()?.orderCode)
-    }
-
-    @Test
     fun `local business data is marked pendingSync when upgrading to cloud`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = com.example.data.local.KasirDatabase.getInstance(context)
@@ -2010,65 +1719,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `coin status snapshot parses recent order metadata and roundtrips approval fields`() {
-        val statusJson = org.json.JSONObject(
-            """
-            {
-              "client": {
-                "no_wa": "081234567890",
-                "coin_free": 100,
-                "coin_reguler": 600,
-                "coin_cadangan": 100,
-                "total_coins": 800,
-                "is_unlimited": false
-              },
-              "recent_orders": [
-                {
-                  "order_code": "ORD-20261208-0099",
-                  "package_id": "pkg-600",
-                  "package_name": "Paket 600 Coin",
-                  "package_type": "COIN",
-                  "coin_amount": 600,
-                  "duration_months": 0,
-                  "amount_idr": 49000,
-                  "status": "APPROVED",
-                  "created_at": "2026-12-08T01:00:00Z",
-                  "processed_at": "2026-12-08T01:02:00Z"
-                }
-              ],
-              "server_time_jakarta": "2026-12-08 08:02:00"
-            }
-            """.trimIndent()
-        )
-        val snap = com.example.data.remote.CoinServerClient.parseStatusSnapshot(statusJson)
-        assertEquals(1, snap.recentOrders.size)
-        val ord = snap.recentOrders.first()
-        assertEquals("ORD-20261208-0099", ord.orderCode)
-        assertEquals("COIN", ord.packageType)
-        assertEquals(600, ord.coinAmount)
-        assertEquals(0, ord.durationMonths)
-        assertEquals("2026-12-08T01:02:00Z", ord.processedAt)
-
-        val decoded = com.example.domain.model.CoinCacheCodec.decodeStatusSnapshot(
-            com.example.domain.model.CoinCacheCodec.encodeStatusSnapshot(snap)
-        )
-        assertNotNull(decoded)
-        assertEquals(600, decoded?.recentOrders?.firstOrNull()?.coinAmount)
-        assertEquals("2026-12-08T01:02:00Z", decoded?.recentOrders?.firstOrNull()?.processedAt)
-
-        val notice = com.example.domain.model.CoinRuleHelper.detectTopupSuccess(
-            prevPhone08 = "081234567890",
-            prevTotalCoins = 200,
-            prevUnlimited = false,
-            lastCelebratedOrderCode = "",
-            newSnapshot = snap
-        )
-        assertNotNull(notice)
-        assertEquals(600, notice?.addedCoins)
-        assertEquals("ORD-20261208-0099", notice?.orderCode)
-    }
-
-    @Test
     fun `loyalty config defaults off and additional hub splits qrcode from scanner`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = com.example.data.local.SessionPreferences(context)
@@ -2079,36 +1729,6 @@ class ExampleRobolectricTest {
         assertTrue(pages.contains(com.example.ui.screens.TambahanSubPage.QR_CODE))
         assertTrue(pages.contains(com.example.ui.screens.TambahanSubPage.SCANNER))
         assertTrue(pages.indexOf(com.example.ui.screens.TambahanSubPage.QR_CODE) != pages.indexOf(com.example.ui.screens.TambahanSubPage.SCANNER))
-    }
-
-    @Test
-    fun `offlineCoinFailureCodecRoundTripsCleanly under Robolectric`() {
-        val records = listOf(
-            com.example.domain.model.OfflineCoinFailureRecord(
-                id = "FAIL-1",
-                refCode = "TRX-9001",
-                actionType = "TRANSAKSI",
-                phone08 = "081234567890",
-                errorMessage = "Saldo koin tidak mencukupi.",
-                failedAtMs = 1_765_159_200_000L
-            ),
-            com.example.domain.model.OfflineCoinFailureRecord(
-                id = "FAIL-2",
-                refCode = "EXP-9002",
-                actionType = "EKSPOR",
-                phone08 = "081234567890",
-                errorMessage = "Akun client diblokir.",
-                failedAtMs = 1_765_159_260_000L
-            )
-        )
-        val encoded = com.example.domain.model.CoinCacheCodec.encodeOfflineCoinFailures(records)
-        val decoded = com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(encoded)
-        assertEquals(2, decoded.size)
-        assertEquals("TRX-9001", decoded[0].refCode)
-        assertEquals("TRANSAKSI", decoded[0].actionType)
-        assertEquals("Saldo koin tidak mencukupi.", decoded[0].errorMessage)
-        assertEquals("EXP-9002", decoded[1].refCode)
-        assertTrue(com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures("").isEmpty())
     }
 
     @Test
@@ -2124,17 +1744,6 @@ class ExampleRobolectricTest {
         )
         try {
             repo.startLocalLimitedDatabase().getOrThrow()
-            prefs.saveCoinWaPhone("081234567890")
-            val testSnapshot = com.example.domain.model.CoinStatusSnapshot(
-                client = com.example.domain.model.CoinClientStatus(
-                    noWa = "081234567890",
-                    coinFree = 300,
-                    coinReguler = 0,
-                    coinCadangan = 100,
-                    isUnlimited = true
-                )
-            )
-            prefs.saveCoinStatusCacheJson(com.example.domain.model.CoinCacheCodec.encodeStatusSnapshot(testSnapshot))
             dao.upsertProduct(
                 com.example.data.local.ProductEntity(
                     id = "PRD-DP-1",
@@ -2149,12 +1758,37 @@ class ExampleRobolectricTest {
                     pendingSync = false
                 )
             )
+            prefs.saveRollServerState(
+                com.example.domain.model.RollServerState(
+                    token = "tok-dp-test",
+                    storeId = "ST-DP",
+                    storeCode = "DP01",
+                    storeName = "Toko DP",
+                    isVerified = true,
+                    rollBalance = 50,
+                    reserveRollBalance = 30,
+                    ledgerVersion = 1L
+                )
+            )
             val viewModel = KasirViewModel(app)
-            repeat(30) {
-                if (viewModel.coinUiState.value.statusSnapshot?.client?.isUnlimited == true) return@repeat
-                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                kotlinx.coroutines.delay(50)
-            }
+            viewModel.rollClient.overrideTransportForTesting(
+                object : com.example.data.remote.RollHttpTransport {
+                    override suspend fun execute(
+                        method: String,
+                        path: String,
+                        bodyJson: String?,
+                        bearerToken: String?,
+                        timeoutMs: Long
+                    ): com.example.data.remote.RollHttpResponse = when {
+                        path.startsWith("/rolls/sync?v=") -> com.example.data.remote.RollHttpResponse(200, """{"changed":false}""")
+                        path == "/rolls/consume" -> com.example.data.remote.RollHttpResponse(
+                            200,
+                            """{"deducted_from":"MAIN","roll_balance":49,"reserve_roll_balance":30,"ledger_version":2}"""
+                        )
+                        else -> com.example.data.remote.RollHttpResponse(200, "{}")
+                    }
+                }
+            )
             val cartLine = CartItem("PRD-DP-1", "899111", "Kue Tart", 100_000L, 1, "box")
 
             // 1. Partial DP (40.000 of 100.000) keeps Pending and preserves metadata
@@ -2227,9 +1861,7 @@ class ExampleRobolectricTest {
             assertEquals(120_000L, savedFull?.bayar)
             assertEquals(20_000L, savedFull?.kembalian)
         } finally {
-            prefs.saveCoinStatusCacheJson("")
-            prefs.saveCoinWaPhone("")
-            prefs.savePendingCoinEventsJson("")
+            prefs.clearRollServerState()
             repo.disconnectDatabase()
         }
     }
@@ -2288,74 +1920,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `coin server email binding classification normalization and session clear behave consistently`() = kotlinx.coroutines.runBlocking {
-        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
-        val prefs = com.example.data.local.SessionPreferences(app)
-
-        prefs.saveCoinWaPhone("081234567890")
-        prefs.saveCoinUserEmail("  Owner.Kasir@Example.COM ")
-        assertEquals("081234567890", prefs.getCoinWaPhone())
-        assertEquals("owner.kasir@example.com", prefs.getCoinUserEmail())
-
-        val client = com.example.data.remote.CoinServerClient(
-            emailProvider = { prefs.getCoinUserEmail() }
-        )
-        assertEquals("owner.kasir@example.com", client.resolveNormalizedEmail())
-        assertEquals("other@example.com", client.resolveNormalizedEmail("  OTHER@Example.COM "))
-
-        val invalidEmailRes = runCatching {
-            client.resolveNormalizedEmail("not-an-email")
-        }
-        assertTrue(invalidEmailRes.isFailure)
-        val invalidEmailErr = invalidEmailRes.exceptionOrNull() as? com.example.domain.model.CoinServerException
-        assertEquals(com.example.domain.model.CoinErrorType.INVALID_CLIENT_EMAIL, invalidEmailErr?.errorType)
-        assertEquals(
-            com.example.data.remote.CoinServerClient.INVALID_CLIENT_EMAIL_MESSAGE,
-            invalidEmailErr?.message
-        )
-
-        val emailBoundErr = com.example.data.remote.CoinServerClient.classifyMessage(
-            rawMessage = "EMAIL_ALREADY_BOUND: Email already used",
-            statusCode = 409,
-            code = "EMAIL_ALREADY_BOUND"
-        )
-        assertEquals(com.example.domain.model.CoinErrorType.EMAIL_ALREADY_BOUND, emailBoundErr.errorType)
-        assertEquals(
-            com.example.data.remote.CoinServerClient.EMAIL_ALREADY_BOUND_MESSAGE,
-            emailBoundErr.message
-        )
-
-        val waBoundErr = com.example.data.remote.CoinServerClient.classifyMessage(
-            rawMessage = "WA_BOUND_TO_OTHER_EMAIL",
-            statusCode = 409
-        )
-        assertEquals(com.example.domain.model.CoinErrorType.WA_BOUND_TO_OTHER_EMAIL, waBoundErr.errorType)
-        assertEquals(
-            com.example.data.remote.CoinServerClient.WA_BOUND_TO_OTHER_EMAIL_MESSAGE,
-            waBoundErr.message
-        )
-
-        val parsedConsumeError = runCatching {
-            com.example.data.remote.CoinServerClient.parseConsumeResult(
-                raw = """{"ok":false,"success":false,"code":"EMAIL_ALREADY_BOUND","message":"Bound elsewhere"}""",
-                actionType = "TRANSAKSI"
-            )
-        }
-        assertTrue(parsedConsumeError.isFailure)
-        val consumeEx = parsedConsumeError.exceptionOrNull() as? com.example.domain.model.CoinServerException
-        assertEquals(com.example.domain.model.CoinErrorType.EMAIL_ALREADY_BOUND, consumeEx?.errorType)
-
-        val logsArr = com.example.data.remote.CoinServerClient.parseLogsResult(
-            """{"logs":[{"action_type":"TRANSAKSI","delta":-1},{"action_type":"TOPUP","delta":500}]}"""
-        )
-        assertEquals(2, logsArr.length())
-
-        prefs.clearUserSession()
-        assertEquals("", prefs.getCoinWaPhone())
-        assertEquals("", prefs.getCoinUserEmail())
-    }
-
-    @Test
     fun `cashier upsert preserves local plaintext password when incoming is blank or bcrypt hash`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.local.KasirDatabase::class.java)
@@ -2397,72 +1961,6 @@ class ExampleRobolectricTest {
         } finally {
             db.close()
         }
-    }
-
-    @Test
-    fun `supabase coin client rejects missing config and parses rpc and phoenix messages cleanly`() = kotlinx.coroutines.runBlocking {
-        val unconfigured = com.example.data.remote.CoinServerClient(
-            config = com.example.domain.model.CoinServerConfig(
-                supabaseUrl = "",
-                supabaseAnonKey = "",
-                clientAccessKey = ""
-            )
-        )
-        val pkgFail = unconfigured.getPackages()
-        assertTrue(pkgFail.isFailure)
-        val configErr = pkgFail.exceptionOrNull() as? com.example.domain.model.CoinServerException
-        assertEquals(com.example.domain.model.CoinErrorType.CONFIG_ERROR, configErr?.errorType)
-
-        val unauthErr = com.example.data.remote.CoinServerClient.classifyMessage(
-            rawMessage = "Invalid client app signature",
-            statusCode = 403,
-            code = "UNAUTHORIZED_CLIENT_BUILD"
-        )
-        assertEquals(com.example.domain.model.CoinErrorType.UNAUTHORIZED_CLIENT_BUILD, unauthErr.errorType)
-
-        val parsedPkgs = com.example.data.remote.CoinServerClient.parsePackagesJson(
-            """
-            [
-              {"id":"p1","name":"500 Coin","package_type":"COIN","coin_amount":500,"price_idr":35000,"discount_percent":10,"service_fee_percent":2,"tax_percent":11,"is_active":true,"sort_order":1},
-              {"id":"p2","name":"Inactive","package_type":"COIN","coin_amount":100,"price_idr":10000,"is_active":false,"sort_order":2}
-            ]
-            """.trimIndent()
-        )
-        assertEquals(1, parsedPkgs.size)
-        assertEquals("500 Coin", parsedPkgs.first().name)
-
-        val parsedStatus = com.example.data.remote.CoinServerClient.parseStatusSnapshot(
-            org.json.JSONObject(
-                """
-                {
-                  "client": {"no_wa":"081234567890","coin_free":300,"coin_reguler":120,"coin_cadangan":100,"is_unlimited":false},
-                  "payment_info": {"admin_wa":"08111222333","bank_name":"BRI","bank_account_no":"001122","bank_account_name":"Admin Mahika"},
-                  "maintenance": true,
-                  "maintenance_message": "Sedang sinkronisasi",
-                  "recent_orders": []
-                }
-                """.trimIndent()
-            )
-        )
-        assertTrue(parsedStatus.maintenanceMode)
-        assertEquals("Sedang sinkronisasi", parsedStatus.maintenanceMessage)
-        assertEquals("BRI", parsedStatus.paymentInfo.bankName)
-
-        var configUpdatedCalls = 0
-        var approvedOrder = ""
-        val rt = com.example.data.remote.CoinRealtimeClient(
-            scope = this,
-            onPackagesOrConfigUpdated = { configUpdatedCalls++ },
-            onOrderApproved = { orderCode, _ -> approvedOrder = orderCode }
-        )
-        rt.handleIncomingMessage(
-            """{"topic":"realtime:mahika-client-config-sync","event":"postgres_changes","payload":{"data":{"table":"coin_packages"}}}"""
-        )
-        rt.handleIncomingMessage(
-            """{"topic":"realtime:mahika-client-sync","event":"postgres_changes","payload":{"data":{"table":"coin_orders","record":{"order_code":"ORD-2026-001","no_wa":"081234567890","status":"APPROVED"}}}}"""
-        )
-        assertEquals(2, configUpdatedCalls)
-        assertEquals("ORD-2026-001", approvedOrder)
     }
 
     @Test
@@ -3101,42 +2599,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `coin server classifies missing fn_normalize_email and email wa mismatch errors accurately`() {
-        val fnMissingErr = com.example.data.remote.CoinServerClient.classifyMessage(
-            rawMessage = "function public.fn_normalize_email(text) does not exist",
-            statusCode = 404,
-            code = "42883"
-        )
-        assertEquals(com.example.domain.model.CoinErrorType.SERVER_ERROR, fnMissingErr.errorType)
-        assertTrue(fnMissingErr.message.contains("public.fn_normalize_email(text)"))
-        assertTrue(com.example.sync.ResilientCloudSyncLayer.isTransientOutage(fnMissingErr.errorType))
-
-        val emailBoundErr = com.example.data.remote.CoinServerClient.classifyMessage(
-            rawMessage = "Email already bound to another WA number",
-            statusCode = 400,
-            code = "EMAIL_ALREADY_BOUND"
-        )
-        assertEquals(com.example.domain.model.CoinErrorType.EMAIL_ALREADY_BOUND, emailBoundErr.errorType)
-        assertFalse(com.example.sync.ResilientCloudSyncLayer.isTransientOutage(emailBoundErr.errorType))
-
-        val waBoundErr = com.example.data.remote.CoinServerClient.classifyMessage(
-            rawMessage = "WA_MISMATCH",
-            statusCode = 400,
-            code = "WA_BOUND_TO_OTHER_EMAIL"
-        )
-        assertEquals(com.example.domain.model.CoinErrorType.WA_BOUND_TO_OTHER_EMAIL, waBoundErr.errorType)
-        assertFalse(com.example.sync.ResilientCloudSyncLayer.isTransientOutage(waBoundErr.errorType))
-
-        val invalidEmailErr = com.example.data.remote.CoinServerClient.classifyMessage(
-            rawMessage = "INVALID_CLIENT_EMAIL",
-            statusCode = 400,
-            code = "INVALID_CLIENT_EMAIL"
-        )
-        assertEquals(com.example.domain.model.CoinErrorType.INVALID_CLIENT_EMAIL, invalidEmailErr.errorType)
-        assertFalse(com.example.sync.ResilientCloudSyncLayer.isTransientOutage(invalidEmailErr.errorType))
-    }
-
-    @Test
     fun `account reset requires matching email and valid 6 digit otp then wipes email phone accounts and store data`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.local.KasirDatabase::class.java)
@@ -3200,8 +2662,6 @@ class ExampleRobolectricTest {
                     )
                 )
             )
-            prefs.saveCoinWaPhone("08111222333")
-            prefs.saveCoinUserEmail("owner.reset@gmail.com")
             prefs.setLoggedInUserId("USR-OWN-RESET", "Owner")
 
             // Mismatched email must be rejected
@@ -3222,7 +2682,7 @@ class ExampleRobolectricTest {
             assertEquals(2, dao.getUsersOnce().size)
             assertEquals(1, dao.getProductsOnce().size)
 
-            // Correct OTP wipes all users, store settings, products, coin email/phone, and session
+            // Correct OTP wipes all users, store settings, products, and session
             repo.verifyAccountResetOtpAndPurge("owner.reset@gmail.com", validOtp).getOrThrow()
             assertTrue(dao.getUsersOnce().isEmpty())
             assertTrue(dao.getProductsOnce().isEmpty())
@@ -3230,8 +2690,6 @@ class ExampleRobolectricTest {
             assertNull(prefs.getPendingAccountResetOtp())
             val sessionAfter = prefs.sessionFlow.first()
             assertEquals("", sessionAfter.loggedInUserId)
-            assertEquals("", prefs.getCoinWaPhone())
-            assertEquals("", prefs.getCoinUserEmail())
         } finally {
             prefs.purgeAllAccountData()
             db.close()
@@ -3287,65 +2745,350 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `parseConsumeResult handles PostgREST arrays, flat aliases, minimal ack, and offline queue tracks immediate deduction`() = kotlinx.coroutines.runBlocking {
-        val arrayFlat = com.example.data.remote.CoinServerClient.parseConsumeResult(
-            raw = """[{"success":true,"charged_coins":1,"coin_free":299,"coin_reguler":0,"coin_cadangan":100,"total_coins":400}]""",
-            actionType = "TRANSAKSI"
-        )
-        assertTrue(arrayFlat.success)
-        assertEquals(1, arrayFlat.coinsCharged)
-        assertEquals(299, arrayFlat.client?.coinFree)
-        assertEquals(399, arrayFlat.client?.usableCoins)
-
-        val nestedAlias = com.example.data.remote.CoinServerClient.parseConsumeResult(
-            raw = """{"ok":true,"data":{"charged":1,"new_coin_free":0,"new_coin_reguler":49,"new_coin_cadangan":100}}""",
-            actionType = "TRANSAKSI"
-        )
-        assertNotNull(nestedAlias.client)
-        assertEquals(0, nestedAlias.client?.coinFree)
-        assertEquals(49, nestedAlias.client?.coinReguler)
-        assertEquals(149, nestedAlias.client?.usableCoins)
-
-        val minimalAck = com.example.data.remote.CoinServerClient.parseConsumeResult(
-            raw = """{"success":true,"charged_coins":1}""",
-            actionType = "TRANSAKSI"
-        )
-        assertTrue(minimalAck.success)
-        assertEquals(1, minimalAck.coinsCharged)
-        assertNull(minimalAck.client)
-
+    fun `roll server state persists in SessionPreferences and survives POS logout or disconnectDatabase`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = com.example.data.local.SessionPreferences(context)
         try {
-            prefs.savePendingCoinEventsJson("")
-            val (count1, added1) = com.example.sync.ResilientCloudSyncLayer.enqueueOfflineCoinEventWithStatus(
-                sessionPrefs = prefs,
-                phone08 = "081234567890",
-                refCode = "TRX-IMM-1"
+            prefs.clearRollServerState()
+            val sampleRollState = com.example.domain.model.RollServerState(
+                token = "roll-jwt-robo",
+                user = com.example.domain.model.RollUser("U-9", "Owner Toko", "owner"),
+                storeId = "ST-9",
+                storeCode = "WARUNG-09",
+                storeName = "Warung Sembilan",
+                isVerified = true,
+                rollBalance = 42,
+                reserveRollBalance = 30,
+                unlimitedActive = false,
+                ledgerVersion = 12L,
+                offlineAllowance = com.example.domain.model.OfflineAllowance(
+                    storeId = "ST-9",
+                    maxOfflineRolls = 15,
+                    ledgerVersion = 12L,
+                    expiresAt = "2026-12-31T23:59:59Z",
+                    signature = "sig-robo"
+                ),
+                outbox = listOf(
+                    com.example.domain.model.RollOutboxTransaction(
+                        referenceUuid = "kku-TRX-ROBO-1",
+                        note = "Offline test",
+                        queuedAt = "2026-12-15T08:00:00Z"
+                    )
+                ),
+                lastSyncedAt = 1_765_800_000_000L
             )
-            assertEquals(1, count1)
-            assertTrue(added1)
-            val (countDup, addedDup) = com.example.sync.ResilientCloudSyncLayer.enqueueOfflineCoinEventWithStatus(
-                sessionPrefs = prefs,
-                phone08 = "081234567890",
-                refCode = "TRX-IMM-1"
-            )
-            assertEquals(1, countDup)
-            assertFalse(addedDup)
 
-            val pending = com.example.sync.ResilientCloudSyncLayer.getPendingCoinEvents(prefs)
-            val serverClient = com.example.domain.model.CoinClientStatus(
-                noWa = "081234567890",
-                coinFree = 300,
-                coinReguler = 0,
-                coinCadangan = 100
-            )
-            val effective = com.example.domain.model.CoinRuleHelper.applyPendingOfflineDeductions(serverClient, pending)
-            assertEquals(299, effective.coinFree)
-            assertEquals(399, effective.usableCoins)
+            prefs.saveRollServerState(sampleRollState)
+            val loaded = prefs.getRollServerState()
+            assertEquals(sampleRollState, loaded)
+            assertEquals(sampleRollState, prefs.rollServerStateFlow.first())
+
+            // POS session logout or database disconnect must keep Roll Server token & outbox safe
+            prefs.clearUserSession()
+            prefs.disconnectDatabase()
+            val afterPosLogout = prefs.getRollServerState()
+            assertEquals("roll-jwt-robo", afterPosLogout.token)
+            assertEquals("WARUNG-09", afterPosLogout.storeCode)
+            assertEquals(1, afterPosLogout.outbox.size)
+
+            // Explicit Roll Server logout clears Roll state cleanly
+            prefs.clearRollServerState()
+            assertEquals(com.example.domain.model.RollServerState(), prefs.getRollServerState())
+
+            // Full JSON roundtrip check
+            val roundTrip = com.example.domain.model.RollServerState.fromJsonString(sampleRollState.toJsonString())
+            assertEquals(sampleRollState, roundTrip)
         } finally {
-            prefs.savePendingCoinEventsJson("")
+            prefs.clearRollServerState()
         }
     }
+
+    @Test
+    fun `roll server client handles register otp consume offline outbox idempotency 402 401 and cooldown sync`() = kotlinx.coroutines.runBlocking {
+        class InMemoryRollStorage : com.example.data.remote.RollStateStorage {
+            var current = com.example.domain.model.RollServerState()
+            override suspend fun load() = current
+            override suspend fun save(state: com.example.domain.model.RollServerState) { current = state }
+            override suspend fun clear() { current = com.example.domain.model.RollServerState() }
+        }
+
+        var fakeNowMs = 1_765_800_000_000L
+        val allowanceExpiresAt = com.example.domain.model.RollServerConfig.nowIsoUtc(fakeNowMs + 86_400_000L)
+        val storage = InMemoryRollStorage()
+        val calls = mutableListOf<String>()
+        var handler: (String, String, String?) -> com.example.data.remote.RollHttpResponse = { _, _, _ ->
+            error("Unexpected call")
+        }
+        val transport = object : com.example.data.remote.RollHttpTransport {
+            override suspend fun execute(
+                method: String,
+                path: String,
+                bodyJson: String?,
+                bearerToken: String?,
+                timeoutMs: Long
+            ): com.example.data.remote.RollHttpResponse {
+                calls.add("$method $path")
+                return handler(method, path, bodyJson)
+            }
+        }
+        val client = com.example.data.remote.RollServerClient(
+            storage = storage,
+            transport = transport,
+            clockMs = { fakeNowMs }
+        )
+
+        // 1. Register + OTP verify
+        handler = { _, path, _ ->
+            when (path) {
+                "/auth/register" -> com.example.data.remote.RollHttpResponse(
+                    201,
+                    """{"token":"tok-1","store_id":"S-1","store_code":"TOKO1","store_name":"Warung Satu","is_verified":false,"roll_balance":15,"reserve_roll_balance":30,"ledger_version":1,"sandbox_otp_code":"654321","offline_allowance":{"store_id":"S-1","max_offline_rolls":2,"ledger_version":1,"expires_at":"$allowanceExpiresAt","signature":"sig"}}"""
+                )
+                "/auth/verify-otp" -> com.example.data.remote.RollHttpResponse(
+                    200,
+                    """{"is_verified":true,"roll_balance":50,"reserve_roll_balance":30,"ledger_version":2}"""
+                )
+                else -> com.example.data.remote.RollHttpResponse(404, "{}")
+            }
+        }
+        val regRes = client.registerStore("Warung Satu", "081234567890", "warung@test.id", "rahasia").getOrThrow()
+        assertEquals("654321", regRes.sandboxOtpCode)
+        assertEquals(15, regRes.state.rollBalance)
+        val otpState = client.verifyOtp("654321").getOrThrow()
+        assertTrue(otpState.isVerified)
+        assertEquals(50, otpState.rollBalance)
+
+        // 2. Online consume
+        handler = { _, path, _ ->
+            assertEquals("/rolls/consume", path)
+            com.example.data.remote.RollHttpResponse(
+                200,
+                """{"deducted_from":"MAIN","roll_balance":49,"reserve_roll_balance":30,"ledger_version":3}"""
+            )
+        }
+        val onlineConsume = client.consumeRollForTransaction("kku-TRX-1", "Penjualan 1").getOrThrow()
+        assertFalse(onlineConsume.isOffline)
+        assertEquals(49, client.state.value.rollBalance)
+
+        // 3. Offline fast-fail fallback -> outbox + idempotency + max offline limit
+        handler = { _, _, _ -> throw java.net.SocketTimeoutException("3s timeout") }
+        val off1 = client.consumeRollForTransaction("kku-TRX-2", "Penjualan offline 1").getOrThrow()
+        assertTrue(off1.isOffline)
+        assertEquals(1, client.state.value.outbox.size)
+        val off1Dup = client.consumeRollForTransaction("kku-TRX-2", "Retry").getOrThrow()
+        assertEquals(1, (off1Dup as com.example.domain.model.RollConsumeResult.Offline).queuedCount)
+        assertEquals(1, client.state.value.outbox.size)
+        val off2 = client.consumeRollForTransaction("kku-TRX-3", "Penjualan offline 2").getOrThrow()
+        assertEquals(2, (off2 as com.example.domain.model.RollConsumeResult.Offline).queuedCount)
+        val off3Res = client.consumeRollForTransaction("kku-TRX-4", "Melebihi batas offline")
+        assertTrue(off3Res.isFailure)
+        assertEquals("OFFLINE_LIMIT_REACHED", (off3Res.exceptionOrNull() as com.example.domain.model.RollError).code)
+
+        // 4. Reconnect: syncDelta flushes batch & skips duplicate sync within 5s cooldown
+        var syncBatchSeenCount = 0
+        handler = { _, path, body ->
+            when {
+                path == "/rolls/sync-batch" -> {
+                    syncBatchSeenCount = org.json.JSONObject(body!!).getJSONArray("transactions").length()
+                    com.example.data.remote.RollHttpResponse(
+                        200,
+                        """{"roll_balance":47,"reserve_roll_balance":30,"ledger_version":5}"""
+                    )
+                }
+                path.startsWith("/rolls/sync?v=") -> com.example.data.remote.RollHttpResponse(
+                    200,
+                    """{"changed":false}"""
+                )
+                else -> com.example.data.remote.RollHttpResponse(404, "{}")
+            }
+        }
+        val synced = client.syncDelta(force = false).getOrThrow()
+        assertEquals(2, syncBatchSeenCount)
+        assertTrue(synced.outbox.isEmpty())
+        assertEquals(47, synced.rollBalance)
+
+        val callsBeforeCooldown = calls.size
+        client.syncDelta(force = false).getOrThrow()
+        assertEquals(callsBeforeCooldown, calls.size)
+
+        fakeNowMs += 6000L
+        client.syncDelta(force = true).getOrThrow()
+        assertEquals(callsBeforeCooldown + 1, calls.size)
+
+        // 5. HTTP 402 INSUFFICIENT_ROLLS zeroes balance & refuses offline queue
+        handler = { _, _, _ ->
+            com.example.data.remote.RollHttpResponse(
+                402,
+                """{"error":"INSUFFICIENT_ROLLS","message":"Saldo rol habis."}"""
+            )
+        }
+        val err402 = client.consumeRollForTransaction("kku-TRX-5", "Habis")
+        assertTrue(err402.isFailure)
+        assertEquals("INSUFFICIENT_ROLLS", (err402.exceptionOrNull() as com.example.domain.model.RollError).code)
+        assertEquals(0, client.state.value.getEffectiveRemainingRolls(fakeNowMs))
+        assertTrue(client.state.value.outbox.isEmpty())
+
+        // 6. HTTP 401 sets authRequiredReason while keeping outbox intact
+        storage.save(
+            client.state.value.copy(
+                rollBalance = 10,
+                outbox = listOf(com.example.domain.model.RollOutboxTransaction("kku-TRX-PENDING", "Pending", allowanceExpiresAt))
+            )
+        )
+        val freshClient = com.example.data.remote.RollServerClient(storage = storage, transport = transport, clockMs = { fakeNowMs })
+        handler = { _, _, _ ->
+            com.example.data.remote.RollHttpResponse(
+                401,
+                """{"error":"TOKEN_EXPIRED","message":"Token sesi berakhir."}"""
+            )
+        }
+        val sync401 = freshClient.syncDelta(force = true)
+        assertTrue(sync401.isFailure)
+        assertEquals("Token sesi berakhir.", freshClient.state.value.authRequiredReason)
+        assertEquals(1, freshClient.state.value.outbox.size)
+
+        // Login again flushes preserved outbox automatically
+        handler = { _, path, _ ->
+            when (path) {
+                "/auth/login" -> com.example.data.remote.RollHttpResponse(
+                    200,
+                    """{"token":"tok-new","store_id":"S-1","store_code":"TOKO1","store_name":"Warung Satu","is_verified":true,"roll_balance":10,"reserve_roll_balance":30,"ledger_version":6}"""
+                )
+                "/rolls/sync-batch" -> com.example.data.remote.RollHttpResponse(
+                    200,
+                    """{"roll_balance":9,"reserve_roll_balance":30,"ledger_version":7}"""
+                )
+                else -> com.example.data.remote.RollHttpResponse(404, "{}")
+            }
+        }
+        val relogged = freshClient.login(cashierCode = "KSR-1").getOrThrow()
+        assertTrue(relogged.isLoggedIn())
+        assertTrue(relogged.outbox.isEmpty())
+        assertEquals(9, relogged.rollBalance)
+    }
+
+    @Test
+    fun `roll server client handles maintenance mode queueing bypasses offline limit preserves session and auto flushes on recovery`() = kotlinx.coroutines.runBlocking {
+        class InMemoryRollStorage : com.example.data.remote.RollStateStorage {
+            var current = com.example.domain.model.RollServerState()
+            override suspend fun load() = current
+            override suspend fun save(state: com.example.domain.model.RollServerState) { current = state }
+            override suspend fun clear() { current = com.example.domain.model.RollServerState() }
+        }
+
+        var fakeNowMs = 1_765_900_000_000L
+        val allowanceExpiresAt = com.example.domain.model.RollServerConfig.nowIsoUtc(fakeNowMs + 86_400_000L)
+        val storage = InMemoryRollStorage()
+        var handler: (String, String, String?) -> com.example.data.remote.RollHttpResponse = { _, _, _ ->
+            error("Unexpected call")
+        }
+        val transport = object : com.example.data.remote.RollHttpTransport {
+            override suspend fun execute(
+                method: String,
+                path: String,
+                bodyJson: String?,
+                bearerToken: String?,
+                timeoutMs: Long
+            ): com.example.data.remote.RollHttpResponse = handler(method, path, bodyJson)
+        }
+        val client = com.example.data.remote.RollServerClient(
+            storage = storage,
+            transport = transport,
+            clockMs = { fakeNowMs }
+        )
+
+        // 1. Login receives maintenance_mode = true with max_offline_rolls = 1 and real balance = 3
+        handler = { _, path, _ ->
+            when (path) {
+                "/auth/login" -> com.example.data.remote.RollHttpResponse(
+                    200,
+                    """{"token":"tok-m1","maintenance_mode":true,"store":{"store_id":"S-M1","store_code":"MNT1","store_name":"Toko Maintenance","is_verified":true,"roll_balance":2,"reserve_roll_balance":1,"ledger_version":10},"offline_allowance":{"store_id":"S-M1","max_offline_rolls":1,"ledger_version":10,"expires_at":"$allowanceExpiresAt","signature":"sig"}}"""
+                )
+                else -> com.example.data.remote.RollHttpResponse(404, "{}")
+            }
+        }
+        val logged = client.login(email = "owner@test.id", password = "pass").getOrThrow()
+        assertTrue(logged.isLoggedIn())
+        assertTrue(logged.maintenanceMode)
+        assertEquals(3, logged.getEffectiveRemainingRolls(fakeNowMs))
+
+        // 2. Consume while in maintenance mode queues beyond max_offline_rolls (1) up to real balance (3)
+        val m1 = client.consumeRollForTransaction("kku-M-1", "Trx M1").getOrThrow()
+        val m2 = client.consumeRollForTransaction("kku-M-2", "Trx M2").getOrThrow()
+        val m2Dup = client.consumeRollForTransaction("kku-M-2", "Trx M2 Retry").getOrThrow()
+        val m3 = client.consumeRollForTransaction("kku-M-3", "Trx M3").getOrThrow()
+        assertTrue(m1 is com.example.domain.model.RollConsumeResult.Maintenance)
+        assertEquals(2, (m2Dup as com.example.domain.model.RollConsumeResult.Maintenance).queuedCount)
+        assertEquals(3, (m3 as com.example.domain.model.RollConsumeResult.Maintenance).queuedCount)
+        assertEquals(0, client.state.value.getEffectiveRemainingRolls(fakeNowMs))
+
+        // 4th transaction rejected because real balance (3) is exhausted
+        val m4 = client.consumeRollForTransaction("kku-M-4", "Trx M4 Over Balance")
+        assertTrue(m4.isFailure)
+        assertEquals("INSUFFICIENT_ROLLS", (m4.exceptionOrNull() as com.example.domain.model.RollError).code)
+
+        // 3. HTTP 503 MAINTENANCE_MODE_ACTIVE on /rolls/consume switches seamlessly without logout
+        storage.save(
+            client.state.value.copy(
+                maintenanceMode = false,
+                rollBalance = 5,
+                reserveRollBalance = 0,
+                outbox = emptyList()
+            )
+        )
+        val fresh503Client = com.example.data.remote.RollServerClient(
+            storage = storage,
+            transport = transport,
+            clockMs = { fakeNowMs }
+        )
+        handler = { _, path, _ ->
+            when (path) {
+                "/rolls/consume" -> com.example.data.remote.RollHttpResponse(
+                    503,
+                    """{"error":"MAINTENANCE_MODE_ACTIVE","message":"Maintenance sedang berlangsung","maintenance_mode":true}"""
+                )
+                "/rolls/sync?v=10" -> com.example.data.remote.RollHttpResponse(
+                    200,
+                    """{"changed":false,"maintenance_mode":true}"""
+                )
+                else -> com.example.data.remote.RollHttpResponse(404, "{}")
+            }
+        }
+        val res503 = fresh503Client.consumeRollForTransaction("kku-503-1", "Trx saat 503").getOrThrow()
+        assertTrue(res503 is com.example.domain.model.RollConsumeResult.Maintenance)
+        assertTrue(fresh503Client.state.value.isLoggedIn())
+        assertTrue(fresh503Client.state.value.maintenanceMode)
+        assertEquals(1, fresh503Client.state.value.outbox.size)
+
+        // While sync still reports maintenance_mode = true, outbox remains queued locally
+        val stillMaint = fresh503Client.syncDelta(force = true).getOrThrow()
+        assertTrue(stillMaint.maintenanceMode)
+        assertEquals(1, stillMaint.outbox.size)
+
+        // 4. Recovery: sync reports maintenance_mode = false -> auto flushes outbox to /rolls/sync-batch
+        var batchFlushedCount = 0
+        handler = { _, path, body ->
+            when {
+                path.startsWith("/rolls/sync?v=") -> com.example.data.remote.RollHttpResponse(
+                    200,
+                    """{"changed":true,"maintenance_mode":false,"roll_balance":5,"reserve_roll_balance":0,"ledger_version":11}"""
+                )
+                path == "/rolls/sync-batch" -> {
+                    batchFlushedCount = org.json.JSONObject(body!!).getJSONArray("transactions").length()
+                    com.example.data.remote.RollHttpResponse(
+                        200,
+                        """{"maintenance_mode":false,"roll_balance":4,"reserve_roll_balance":0,"ledger_version":12}"""
+                    )
+                }
+                else -> com.example.data.remote.RollHttpResponse(404, "{}")
+            }
+        }
+        val recovered = fresh503Client.syncDelta(force = true).getOrThrow()
+        assertFalse(recovered.maintenanceMode)
+        assertTrue(recovered.outbox.isEmpty())
+        assertEquals(1, batchFlushedCount)
+        assertEquals(4, recovered.rollBalance)
+    }
 }
+
 

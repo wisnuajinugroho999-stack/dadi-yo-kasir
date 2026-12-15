@@ -261,25 +261,20 @@ fun FinancialReportScreen(viewModel: KasirViewModel) {
                 ) {
                     Button(
                         onClick = {
-                            viewModel.runExportWithCoinCharge(
-                                refCode = "PDF-KEUANGAN-${System.currentTimeMillis()}",
-                                exportLabel = "Ekspor PDF Ekonom Pro"
-                            ) {
-                                val pdf = PdfExporter.exportFinancialReportPdf(
-                                    context = context,
-                                    storeName = storeSettings.namaWarung,
-                                    periodLabel = periodLabel,
-                                    summary = summary,
-                                    transactions = filteredTransactions,
-                                    cashFlows = filteredCashFlows
-                                )
-                                PdfExporter.shareOrOpenFile(
-                                    context,
-                                    pdf,
-                                    "application/pdf",
-                                    "Export Laporan Keuangan Ekonom Pro (PDF)"
-                                )
-                            }
+                            val pdf = PdfExporter.exportFinancialReportPdf(
+                                context = context,
+                                storeName = storeSettings.namaWarung,
+                                periodLabel = periodLabel,
+                                summary = summary,
+                                transactions = filteredTransactions,
+                                cashFlows = filteredCashFlows
+                            )
+                            PdfExporter.shareOrOpenFile(
+                                context,
+                                pdf,
+                                "application/pdf",
+                                "Export Laporan Keuangan Ekonom Pro (PDF)"
+                            )
                         },
                         modifier = Modifier.weight(1f).height(48.dp).testTag("report_export_pdf_button"),
                         shape = RoundedCornerShape(12.dp),

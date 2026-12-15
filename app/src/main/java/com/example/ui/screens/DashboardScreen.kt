@@ -46,7 +46,6 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Loyalty
-import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
@@ -114,8 +113,6 @@ import com.example.domain.model.DashboardQuickMenu
 import com.example.domain.model.TransactionRecord
 import com.example.domain.model.UserAccount
 import com.example.ui.components.CashFlowBottomSheet
-import com.example.ui.components.CoinLetterBadge
-import com.example.ui.components.DashboardPromoMarqueeBanner
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.InfoTeal
@@ -179,8 +176,7 @@ private data class TrendPoint(
 @Composable
 fun DashboardScreen(
     viewModel: KasirViewModel,
-    onOpenQuickMenu: (DashboardQuickMenu) -> Unit,
-    onOpenPusatCoin: () -> Unit = {}
+    onOpenQuickMenu: (DashboardQuickMenu) -> Unit
 ) {
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val summary by viewModel.financialSummary.collectAsStateWithLifecycle()
@@ -194,8 +190,6 @@ fun DashboardScreen(
     val warehouseSummary by viewModel.warehouseSummary.collectAsStateWithLifecycle()
     val quickAccessMenuIds by viewModel.quickAccessMenuIds.collectAsStateWithLifecycle()
     val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
-    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
-    val coinBindingNotification by viewModel.coinBindingNotification.collectAsStateWithLifecycle()
 
     val quickMenus = remember(quickAccessMenuIds) {
         DashboardQuickMenu.fromIds(quickAccessMenuIds)
@@ -229,20 +223,6 @@ fun DashboardScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        DashboardPromoMarqueeBanner(
-            packages = coinState.packages,
-            onSelectPromo = { pkg ->
-                viewModel.selectPromoPackage(pkg.id)
-                onOpenPusatCoin()
-            }
-        )
-
-        DashboardCoinSlimPrompt(
-            coinState = coinState,
-            coinBindingNotification = coinBindingNotification,
-            onOpenPusatCoin = onOpenPusatCoin
-        )
-
         // Kartu Ringkasan Saldo (Klik untuk Rekapitulasi per Role)
         Card(
             shape = RoundedCornerShape(18.dp),
@@ -637,128 +617,6 @@ private fun InlineCashBreakdownRow(
     }
 }
 
-@Composable
-private fun DashboardCoinSlimPrompt(
-    coinState: com.example.domain.model.CoinUiState,
-    coinBindingNotification: com.example.domain.model.AppHeaderNotification? = null,
-    onOpenPusatCoin: () -> Unit
-) {
-    val isBindingError = coinBindingNotification != null ||
-        coinState.lastErrorType in setOf(
-            com.example.domain.model.CoinErrorType.EMAIL_ALREADY_BOUND,
-            com.example.domain.model.CoinErrorType.WA_BOUND_TO_OTHER_EMAIL,
-            com.example.domain.model.CoinErrorType.INVALID_CLIENT_EMAIL
-        )
-    if (isBindingError) {
-        val errorTitle = coinBindingNotification?.title ?: "No. WA & Email Tidak Cocok"
-        val errorMsg = coinBindingNotification?.message
-            ?: coinState.lastError.orEmpty().ifBlank {
-                "Nomor WhatsApp dan email tidak cocok (1 Email = 1 No HP). Periksa Pengaturan atau Pusat Koin."
-            }
-        Surface(
-            color = DangerRedContainer,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.55f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("dashboard_coin_binding_error_prompt")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenPusatCoin)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.WarningAmber,
-                    contentDescription = "Peringatan No WA dan Email",
-                    tint = DangerRed,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = errorTitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = DangerRed
-                    )
-                    Text(
-                        text = errorMsg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateTextPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    text = "Detail",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = DangerRed
-                )
-            }
-        }
-    }
-
-    val client = coinState.statusSnapshot?.client
-    val isExhausted = client?.isExhaustedOrBlocked == true
-    val isLow = client != null &&
-        client.coinReguler <= com.example.domain.model.CoinRuleHelper.LOW_FREE_COIN_BANNER_THRESHOLD &&
-        client.isLowWarning
-
-    if (!isExhausted && !isLow) return
-
-    val isDanger = isExhausted
-
-    Surface(
-        color = if (isDanger) DangerRedContainer else WarningAmberContainer,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            1.dp,
-            if (isDanger) DangerRed.copy(alpha = 0.45f) else WarningAmber.copy(alpha = 0.5f)
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("dashboard_coin_slim_prompt")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenPusatCoin)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                CoinLetterBadge(sizeDp = 20, highlightDanger = isDanger)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isExhausted) {
-                        "Koin habis / diblokir! Ketuk untuk Top Up di Pusat Koin."
-                    } else {
-                        "Sisa koin menipis (${client?.usableCoins ?: 0} Koin). Isi ulang di Pusat Koin."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDanger) DangerRed else SlateTextPrimary
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "Pusat Koin",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = PrimaryBlue
-            )
-        }
-    }
-}
-
 private data class QuickMenuVisualSpec(
     val title: String,
     val subtitle: String,
@@ -906,15 +764,6 @@ private fun quickMenuVisualSpec(
         iconTint = PrimaryBlue,
         badgeText = null,
         testTag = "tile_loyalty_voucher"
-    )
-    DashboardQuickMenu.PUSAT_COIN -> QuickMenuVisualSpec(
-        title = "Pusat Coin",
-        subtitle = "Saldo, order & top up",
-        icon = Icons.Default.MonetizationOn,
-        iconBg = DangerRedContainer,
-        iconTint = DangerRed,
-        badgeText = null,
-        testTag = "tile_pusat_coin"
     )
 }
 

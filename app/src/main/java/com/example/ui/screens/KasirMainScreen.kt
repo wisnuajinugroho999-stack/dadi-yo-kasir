@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
@@ -92,19 +91,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.domain.model.CoinPackage
 import com.example.domain.model.DashboardQuickMenu
-import com.example.domain.model.isPromoBannerEligible
 import com.example.ui.components.CashFlowBottomSheet
-import com.example.ui.components.CoinLetterBadge
-import com.example.ui.components.CoinPromoPosterDialog
-import com.example.ui.components.HeaderCoinSummaryChip
-import com.example.ui.components.HeaderNotificationPopupDialog
-import com.example.ui.components.HeaderNotificationStrip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
+import com.example.ui.components.RollAuthAndOtpDialog
+import com.example.ui.components.RollInsufficientBalanceDialog
+import com.example.ui.components.RollMaintenanceHeaderBadge
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.ThemeSelectorDialog
+import com.example.ui.components.TopBarRollBalanceChip
 import com.example.ui.components.TopNotificationSnackbarHost
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.WelcomeTopPopupBanner
@@ -135,8 +131,7 @@ private enum class KasirPage(val label: String, val shortLabel: String = label) 
     PELANGGAN("Pelanggan"),
     RETUR("Retur Penjualan", "Retur"),
     QR_CODE("QR Code"),
-    SCANNER("Scanner"),
-    PUSAT_COIN("Pusat Coin", "Coin")
+    SCANNER("Scanner")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,14 +150,17 @@ fun KasirMainScreen(
     val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
     val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
-    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
-    val shouldAutoOpenPusatCoin by viewModel.shouldAutoOpenPusatCoin.collectAsStateWithLifecycle()
     val welcomeTopPopup by viewModel.welcomeTopPopup.collectAsStateWithLifecycle()
-    val lowCoinTopBannerNotification by viewModel.lowCoinTopBannerNotification.collectAsStateWithLifecycle()
-    val lowCoinPopupNotification by viewModel.lowCoinPopupNotification.collectAsStateWithLifecycle()
-    val coinBindingNotification by viewModel.coinBindingNotification.collectAsStateWithLifecycle()
-    val coinBindingPopupNotification by viewModel.coinBindingPopupNotification.collectAsStateWithLifecycle()
     val isDarkTheme by viewModel.isDarkTheme.collectAsStateWithLifecycle()
+    val rollState by viewModel.rollState.collectAsStateWithLifecycle()
+    val showRollAuthModal by viewModel.showRollAuthModal.collectAsStateWithLifecycle()
+    val rollAuthOtpPending by viewModel.rollAuthOtpPending.collectAsStateWithLifecycle()
+    val rollSandboxOtpHint by viewModel.rollSandboxOtpHint.collectAsStateWithLifecycle()
+    val rollAuthError by viewModel.rollAuthError.collectAsStateWithLifecycle()
+    val rollAuthLoading by viewModel.rollAuthLoading.collectAsStateWithLifecycle()
+    val showRollInsufficientModal by viewModel.showRollInsufficientModal.collectAsStateWithLifecycle()
+    val rollInsufficientMessage by viewModel.rollInsufficientMessage.collectAsStateWithLifecycle()
+    val rollSyncLoading by viewModel.rollSyncLoading.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -171,8 +169,6 @@ fun KasirMainScreen(
     var isCheckoutOpen by remember { mutableStateOf(false) }
     var showTutupKasirDialog by remember { mutableStateOf(false) }
     var showThemeSelectorDialog by remember { mutableStateOf(false) }
-    var activePromoDialogPackage by remember { mutableStateOf<CoinPackage?>(null) }
-    var sessionShownPromoIds by remember { mutableStateOf(emptySet<String>()) }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collectLatest { message ->
@@ -182,47 +178,6 @@ fun KasirMainScreen(
                     message = message,
                     duration = SnackbarDuration.Long
                 )
-            }
-        }
-    }
-
-    LaunchedEffect(shouldAutoOpenPusatCoin) {
-        if (shouldAutoOpenPusatCoin) {
-            isCheckoutOpen = false
-            selectedPage = KasirPage.PUSAT_COIN
-            viewModel.consumeAutoOpenPusatCoin()
-        }
-    }
-
-    LaunchedEffect(
-        coinState.packages,
-        profileSetupCompleted,
-        currentUser,
-        lowCoinPopupNotification,
-        coinBindingPopupNotification,
-        showTutupKasirDialog,
-        isCheckoutOpen,
-        selectedPage
-    ) {
-        val ownerSetupPending = !profileSetupCompleted && currentUser?.isOwner == true
-        if (ownerSetupPending || lowCoinPopupNotification != null || coinBindingPopupNotification != null || showTutupKasirDialog || activePromoDialogPackage != null) {
-            return@LaunchedEffect
-        }
-        if (isCheckoutOpen || selectedPage == KasirPage.PUSAT_COIN) {
-            return@LaunchedEffect
-        }
-        val now = System.currentTimeMillis()
-        val eligible = coinState.packages.filter { isPromoBannerEligible(it) }
-        for (pkg in eligible) {
-            if (pkg.id in sessionShownPromoIds) continue
-            val intervalMs = pkg.promoIntervalMinutes.coerceAtLeast(0) * 60_000L
-            val lastShown = viewModel.getPromoLastShownMs(pkg.id)
-            val shouldShow = if (intervalMs <= 0L) true else (lastShown <= 0L || (now - lastShown) >= intervalMs)
-            if (shouldShow) {
-                sessionShownPromoIds = sessionShownPromoIds + pkg.id
-                viewModel.markPromoShownNow(pkg.id)
-                activePromoDialogPackage = pkg
-                break
             }
         }
     }
@@ -294,8 +249,7 @@ fun KasirMainScreen(
                     Triple(KasirPage.PELANGGAN, Icons.Default.People, "kasir_drawer_pelanggan"),
                     Triple(KasirPage.RETUR, Icons.Default.AssignmentReturn, "kasir_drawer_retur"),
                     Triple(KasirPage.QR_CODE, Icons.Default.QrCode2, "kasir_drawer_qr_code"),
-                    Triple(KasirPage.SCANNER, Icons.Default.QrCodeScanner, "kasir_drawer_scanner"),
-                    Triple(KasirPage.PUSAT_COIN, Icons.Default.MonetizationOn, "kasir_drawer_pusat_coin")
+                    Triple(KasirPage.SCANNER, Icons.Default.QrCodeScanner, "kasir_drawer_scanner")
                 )
 
                 drawerItems.forEach { (page, icon, tag) ->
@@ -307,13 +261,7 @@ fun KasirMainScreen(
                             selectedPage = page
                             scope.launch { drawerState.close() }
                         },
-                        icon = {
-                            if (page == KasirPage.PUSAT_COIN) {
-                                CoinLetterBadge(sizeDp = 22)
-                            } else {
-                                Icon(icon, contentDescription = null)
-                            }
-                        },
+                        icon = { Icon(icon, contentDescription = null) },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = PrimaryBlueContainer,
                             selectedIconColor = PrimaryBlue,
@@ -434,19 +382,18 @@ fun KasirMainScreen(
                             }
                         }
 
-                        if (!isCheckoutOpen) {
-                            HeaderCoinSummaryChip(
-                                coinState = coinState,
-                                onClick = { selectedPage = KasirPage.PUSAT_COIN },
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
-
                         Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            TopBarRollBalanceChip(
+                                rollState = rollState,
+                                isSyncing = rollSyncLoading,
+                                onSyncClick = { viewModel.syncRollBalance(force = true) },
+                                onOpenAuthModal = { otpStep -> viewModel.openRollAuthModal(otpStep) },
+                                onLogoutRoll = { viewModel.logoutRollServer() },
+                                onNotify = { msg -> viewModel.emitMessage(msg) }
+                            )
                             SyncStatusPill(
                                 syncStatus = syncStatus,
                                 pendingCount = pendingSyncCount,
@@ -455,8 +402,7 @@ fun KasirMainScreen(
                                     if (session.isCloudDatabase) {
                                         viewModel.syncDatabase()
                                     } else {
-                                        isCheckoutOpen = false
-                                        selectedPage = KasirPage.PUSAT_COIN
+                                        viewModel.emitMessage("Mode lokal aktif. Masuk dengan akun cloud untuk sinkronisasi.")
                                     }
                                 }
                             )
@@ -510,36 +456,13 @@ fun KasirMainScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                HeaderNotificationStrip(
-                    notification = coinBindingNotification,
-                    onActionClick = { targetAction ->
-                        when (targetAction) {
-                            "PUSAT_COIN", "SETUP_CLOUD", "PENGATURAN" -> {
-                                isCheckoutOpen = false
-                                selectedPage = KasirPage.PUSAT_COIN
-                            }
-                        }
-                    },
-                    onDismiss = { viewModel.dismissCoinBindingNotification() }
-                )
-                HeaderNotificationStrip(
-                    notification = lowCoinTopBannerNotification,
-                    onActionClick = { targetAction ->
-                        when (targetAction) {
-                            "PUSAT_COIN", "SETUP_CLOUD", "PENGATURAN" -> {
-                                isCheckoutOpen = false
-                                selectedPage = KasirPage.PUSAT_COIN
-                            }
-                        }
-                    },
-                    onDismiss = { viewModel.dismissLowCoinTopBanner() }
-                )
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
                     isLocalLimitedMode = session.isLocalLimitedMode,
                     localDailyUsed = localDailyUsed
                 )
+                RollMaintenanceHeaderBadge(rollState = rollState)
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.65f))
                 AnimatedContent(
                     targetState = isCheckoutOpen to selectedPage,
@@ -573,11 +496,9 @@ fun KasirMainScreen(
                                         DashboardQuickMenu.PELANGGAN -> selectedPage = KasirPage.PELANGGAN
                                         DashboardQuickMenu.GENERATE_BARCODE -> selectedPage = KasirPage.QR_CODE
                                         DashboardQuickMenu.RETUR_PENJUALAN -> selectedPage = KasirPage.RETUR
-                                        DashboardQuickMenu.PUSAT_COIN -> selectedPage = KasirPage.PUSAT_COIN
                                         else -> selectedPage = KasirPage.DASHBOARD
                                     }
-                                },
-                                onOpenPusatCoin = { selectedPage = KasirPage.PUSAT_COIN }
+                                }
                             )
                             KasirPage.POS -> PosScreen(
                                 viewModel = viewModel,
@@ -596,7 +517,6 @@ fun KasirMainScreen(
                             KasirPage.RETUR -> SalesReturnScreen(viewModel = viewModel)
                             KasirPage.QR_CODE -> BarcodeGeneratorScreen(viewModel = viewModel)
                             KasirPage.SCANNER -> ScannerConfigAndTesterView(viewModel = viewModel)
-                            KasirPage.PUSAT_COIN -> PusatCoinScreen(viewModel = viewModel)
                         }
                     }
                 }
@@ -622,53 +542,6 @@ fun KasirMainScreen(
             )
         }
     } // end root Box
-
-    if (!showTutupKasirDialog) {
-        coinBindingPopupNotification?.let { bindingNotif ->
-            HeaderNotificationPopupDialog(
-                notification = bindingNotif,
-                onActionClick = { target ->
-                    when (target) {
-                        "PUSAT_COIN", "SETUP_CLOUD", "PENGATURAN" -> {
-                            isCheckoutOpen = false
-                            selectedPage = KasirPage.PUSAT_COIN
-                        }
-                    }
-                },
-                onDismiss = { viewModel.dismissCoinBindingPopupNotification() }
-            )
-        }
-        if (coinBindingPopupNotification == null) {
-            lowCoinPopupNotification?.let { popupNotif ->
-                HeaderNotificationPopupDialog(
-                    notification = popupNotif,
-                    onActionClick = { target ->
-                        when (target) {
-                            "PUSAT_COIN", "SETUP_CLOUD", "PENGATURAN" -> {
-                                isCheckoutOpen = false
-                                selectedPage = KasirPage.PUSAT_COIN
-                            }
-                        }
-                    },
-                    onDismiss = { viewModel.dismissLowCoinPopupNotification() }
-                )
-            }
-        }
-        if (coinBindingPopupNotification == null && lowCoinPopupNotification == null && (profileSetupCompleted || currentUser?.isOwner != true)) {
-            activePromoDialogPackage?.let { promoPkg ->
-                CoinPromoPosterDialog(
-                    pkg = promoPkg,
-                    onClaimPromo = { pkg ->
-                        viewModel.selectPromoPackage(pkg.id)
-                        activePromoDialogPackage = null
-                        isCheckoutOpen = false
-                        selectedPage = KasirPage.PUSAT_COIN
-                    },
-                    onDismiss = { activePromoDialogPackage = null }
-                )
-            }
-        }
-    }
 
     if (showTutupKasirDialog) {
         TutupKasirDialog(
@@ -700,6 +573,40 @@ fun KasirMainScreen(
             isDarkTheme = isDarkTheme,
             onSelectTheme = { viewModel.setDarkTheme(it) },
             onDismiss = { showThemeSelectorDialog = false }
+        )
+    }
+
+    if (showRollAuthModal) {
+        RollAuthAndOtpDialog(
+            isOtpStep = rollAuthOtpPending,
+            sandboxOtpHint = rollSandboxOtpHint,
+            errorMessage = rollAuthError,
+            isLoading = rollAuthLoading,
+            storeNameHint = rollState.storeName,
+            storeCodeHint = rollState.storeCode,
+            onLogin = { email, password, cashierCode ->
+                viewModel.loginRollServer(email, password, cashierCode)
+            },
+            onRegister = { storeName, whatsapp, email, password ->
+                viewModel.registerRollStore(storeName, whatsapp, email, password)
+            },
+            onVerifyOtp = { otpCode ->
+                viewModel.verifyRollOtp(otpCode)
+            },
+            onDismiss = { viewModel.dismissRollAuthModal() }
+        )
+    }
+
+    if (showRollInsufficientModal) {
+        RollInsufficientBalanceDialog(
+            rollState = rollState,
+            message = rollInsufficientMessage,
+            isSyncing = rollSyncLoading,
+            onRecheckBalance = {
+                viewModel.syncRollBalance(force = true, fromInsufficientDialog = true)
+            },
+            onNotify = { msg -> viewModel.emitMessage(msg) },
+            onDismiss = { viewModel.dismissRollInsufficientModal() }
         )
     }
 }
